@@ -84,6 +84,23 @@ uv run python3 production/ableton-mcp/ableton-cli.py get_session_info
 uv run python3 production/ableton-mcp/ableton-cli.py get_chain_devices --params '{"track_index": 7, "device_index": 2}'
 ```
 
+## What runs in Live, and who may change it (29.11.2026)
+
+- **`script_info`** answers with `build_id` (the `BUILD_ID` constant of the `__init__.py` Live loaded at its last
+  start), `handlers_hash` (the handlers as last reloaded), Live's version, every command, the safety policy and
+  the write lease. Bump `BUILD_ID` with every change to `__init__.py`; a `build_id` of "none: ..." means Live still
+  runs an `__init__.py` from before this date: restart Live.
+- **Safety file** `~/.config/ableton-mcp/safety.json` (or `ABLETON_MCP_SAFETY_CONFIG`), read on every command:
+  `{"read_only": false, "allow": {"delete": true, ...}, "deny_commands": [], "lease_idle_s": 30}`. Categories:
+  delete, playback, record, mixer, routing, structure, edit, undo. **With no file, delete is off**: `live_tracks`
+  / `live_clips` delete, `lom_call ... delete_*` and record_many's clean-up of its REC tracks are refused until
+  `"allow": {"delete": true}` is set. A broken file refuses every write. `hands_off {"on": true}` sets read_only
+  (reads only: Live is Marc's), `{"on": false}` clears it.
+- **One writer at a time.** The first connection that writes holds the lease; another connection's writes are
+  refused ("Live is busy ...") until the holder has not written for `lease_idle_s` seconds, closes, or its
+  automate/meters job ends. Reads always pass.
+- **One Cmd+Z per command**: every write is one undo step; `live_undo {"n": 1}` / `live_redo` undo through Live.
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
@@ -92,6 +109,9 @@ uv run python3 production/ableton-mcp/ableton-cli.py get_chain_devices --params 
 | "Unknown command: X" | Old handler code cached | Toggle control surface off/on (or full restart) |
 | "Unknown command: X" after toggle | Change was in `__init__.py` | Full Ableton restart required |
 | "Timeout waiting for response" | Ableton busy or socket dead | Restart both MCP server and Ableton |
+| "... was dropped unrun after N s behind X" | Live's main thread was busy with X | Nothing ran; send it again |
+| "Refused: Live is busy ..." | Another connection holds the write lease | Wait for it, or close that connection |
+| "Refused: ... deleting is off" | No safety file (delete off by default) | Create the safety file with `"allow": {"delete": true}` |
 | Log shows wrong path | App bundle vs user prefs conflict | Deploy to both; app bundle takes priority |
 
 ## Checking Logs

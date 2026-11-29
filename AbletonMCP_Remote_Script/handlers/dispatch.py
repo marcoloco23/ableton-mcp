@@ -1711,14 +1711,20 @@ def _journal(ctrl):
     return j
 
 
-def execute(command_type, params, song, ctrl, client_id=None):
+def execute(command_type, params, song, ctrl, client_id=None, gated=False):
     """Execute a registered command. A write is one step in Live's undo (W1.4, 29.11.2026): a 12-change live_set
     or a 24-copy duplicate cost Marc as many Cmd+Z, and "revert on first loss" needs one. The step is closed
-    whatever happens, so Live's undo is never left open."""
+    whatever happens, so Live's undo is never left open.
+
+    gated: the gate already ran (run() says so). An __init__.py from before 29.11.2026 calls execute without the
+    gate until Live restarts; the safety policy is then checked here, so it holds from the first hot reload
+    (without the lease: that needs the new __init__.py's connection ids)."""
     reg = _get_registry()
     if command_type not in reg:
         raise ValueError(unknown(command_type))
     entry = reg[command_type]
+    if not gated:
+        policy.check(policy.load(), command_type, categories(command_type, params or {}))
     if entry.get("modifying", False):  # on the main thread, where a timer may start
         pump.install(ctrl)
     begin, end = getattr(song, "begin_undo_step", None), getattr(song, "end_undo_step", None)
@@ -1770,7 +1776,7 @@ def run(command_type, params, song, ctrl, client_id=None):
         return out
 
     if not entry.get("modifying", False):
-        return ok(execute(command_type, params, song, ctrl, client_id))
+        return ok(execute(command_type, params, song, ctrl, client_id, gated=True))
     try:
         import Queue as queue  # Python 2
     except ImportError:
@@ -1789,7 +1795,7 @@ def run(command_type, params, song, ctrl, client_id=None):
             return dropped(waited)
         _NOW.update({"name": command_type, "since": time.time()})
         try:
-            box.put(ok(execute(command_type, params, song, ctrl, client_id)))
+            box.put(ok(execute(command_type, params, song, ctrl, client_id, gated=True)))
         except Exception as e:
             log = getattr(ctrl, "log_message", None)
             if log:

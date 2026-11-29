@@ -44,7 +44,7 @@ INDEXED = [
 def test_a_legacy_command_without_its_index_is_an_error_naming_it_and_never_reaches_live(name):
     """08.09: an empty-params probe defaulted to track 0, fired an empty slot and killed the KICK's playback."""
     with pytest.raises(ValueError, match=r"_index is required|_track is required|source_index is required"):
-        dispatch.execute(name, {}, Untouchable(), None)
+        dispatch.execute(name, {}, Untouchable(), None, gated=True)
 
 
 def test_the_master_needs_no_track_index():
@@ -150,6 +150,17 @@ def test_lom_and_live_commands_are_classified_by_what_they_reach(name, p, want):
     """Critique B: lom_call reaches start_playing, delete_track, create_midi_track: one category per command
     cannot hold, so the attribute or method decides."""
     assert dispatch.categories(name, p) == want
+
+
+def test_until_live_restarts_the_old_init_calls_execute_and_the_policy_still_holds(_safety_file_in_tmp):
+    """deploy.sh hot-reloads the handlers; the __init__.py Live runs stays the old one until a restart."""
+    song = demo_song()
+    with pytest.raises(policy.Refused, match="deleting is off"):
+        dispatch.execute("live_tracks", {"action": "delete", "track": "PAD / STAB"}, song, Ctrl())
+    write(_safety_file_in_tmp, {"read_only": True})
+    with pytest.raises(policy.Refused, match="hands-off"):
+        dispatch.execute("live_set", {"changes": [{"target": "PAD / STAB / mute", "value": "on"}]}, song, Ctrl())
+    assert not song.tracks[3].mute and dispatch.execute("live_overview", {}, song, Ctrl())
 
 
 # --- one writer at a time ----------------------------------------------------------------------
