@@ -12,7 +12,6 @@ import types
 
 import pytest
 
-import fake_live
 from fake_live import demo_song
 
 
