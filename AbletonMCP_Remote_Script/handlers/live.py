@@ -460,6 +460,9 @@ def _issues(song, sound):
              for t in ts for c in _clips(t) if c.end_time - c.start_time < SHORT_BEATS]
     if short:
         out.append(("short clips", "clips under a 16th, all but silent: " + _listed(short)))
+    grid = _grid(song, ts)
+    if grid:
+        out.append(("grid", "clips off the 16th grid, overlapping or with a dropout (flams and gaps): " + _listed(grid)))
     cues = dict((c.name.strip().upper(), c.time) for c in song.cue_points)
     if "END" in cues:
         past = ["%s to %s" % (t.name, _last_bar(song, max(c.end_time for c in _clips(t))))
@@ -486,6 +489,49 @@ def _issues(song, sound):
     if seats:
         out.append(("unused seats", "an instrument loaded, no clip in the arrangement (use the seat before adding a "
                     "track): " + _listed(seats)))
+    return out
+
+
+GRID_BEATS = 0.25     # the 16th grid: an edge off it flams against the kick
+GRID_SLACK = 1e-3     # beats: Live keeps clip times at about float precision
+
+
+def _sections(song):
+    """The locator sections as [(start, name)], START first when no locator sits at the song's start."""
+    cues = sorted((c.time, c.name) for c in song.cue_points)
+    if not cues or cues[0][0] > 0:
+        cues.insert(0, (0.0, "START"))
+    return cues
+
+
+def _section_at(sections, beat):
+    return max(k for k, (s, _) in enumerate(sections) if s <= beat + GRID_SLACK)
+
+
+def _grid(song, ts):
+    """Per track, only the problems: a MIDI clip or a looped audio clip starting or ending off the 16th grid, clips
+    overlapping, and a gap under a bar between two clips inside one section. Flams and dropouts from to_arrangement
+    and hand moves were found late in the polish run (roadmap W1.14). An audio clip that does not loop is left out:
+    a vocal is cut in its breaths, off the grid on purpose. Clips under a 16th are the short clips check's."""
+    bpb, sections, out = lom.beats_per_bar(song), _sections(song), []
+    off = lambda x: abs(x / GRID_BEATS - round(x / GRID_BEATS)) * GRID_BEATS > GRID_SLACK
+    for t in ts:
+        clips = sorted((c for c in _clips(t) if c.end_time - c.start_time >= SHORT_BEATS), key=lambda c: c.start_time)
+        for c in clips:
+            if getattr(c, "is_midi_clip", False) or getattr(c, "looping", False):
+                edges = [w for w, x in (("starts", c.start_time), ("ends", c.end_time)) if off(x)]
+                if edges:
+                    out.append("%s: clip '%s' at %s %s off the grid" % (
+                        t.name, c.name, lom.bars_text(song, c.start_time, c.end_time), " and ".join(edges)))
+        for a, b in zip(clips, clips[1:]):
+            if b.start_time < a.end_time - GRID_SLACK:
+                out.append("%s: clip '%s' at %s overlaps '%s' (%s)" % (
+                    t.name, b.name, _bar(song, b.start_time), a.name, lom.bars_text(song, a.start_time, a.end_time)))
+            elif GRID_SLACK < b.start_time - a.end_time < bpb - GRID_SLACK and \
+                    _section_at(sections, a.end_time) == _section_at(sections, b.start_time):
+                out.append("%s: a %g-beat gap at %s between '%s' and '%s', inside %s" % (
+                    t.name, round(b.start_time - a.end_time, 3), lom.bars_text(song, a.end_time, b.start_time),
+                    a.name, b.name, sections[_section_at(sections, a.end_time)][1]))
     return out
 
 
@@ -521,7 +567,8 @@ def _sidechains(song):
 
 
 def audit(song, p, ctrl):
-    """What in the set trips the work up, read-only: duplicate track names, clips under a 16th, clips past the END
+    """What in the set trips the work up, read-only: duplicate track names, clips under a 16th, clips off the 16th
+    grid, overlapping or with a dropout under a bar inside a section (see _grid), clips past the END
     locator and missing START / END, REC / CAND / BUILD LOOP tracks and CANDIDATES scenes, solo and mute,
     instruments loaded on tracks with no clip, and the sidechain map."""
     return {"issues": [{"check": c, "text": text} for c, text in _issues(song, Sound(song))],
@@ -553,9 +600,7 @@ def overview(song, p, ctrl):
             row["sends"] = _sends(song, t)
         tracks.append(dict((key, v) for key, v in row.items() if v or not concise))
     end = max([c.end_time for t in sound.tracks for c in _clips(t)] or [lom.beats_per_bar(song)])
-    cues = sorted((c.time, c.name) for c in song.cue_points)
-    if not cues or cues[0][0] > 0:
-        cues.insert(0, (0.0, "START"))
+    cues = _sections(song)
     sections = []
     for k, (s, name) in enumerate(cues):
         e = cues[k + 1][0] if k + 1 < len(cues) else max(end, s + lom.beats_per_bar(song))

@@ -123,7 +123,8 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         are not heard. When anything is soloed, "warning"
         and "soloed" come first, the tracks Live silences via solo carry the flag "silenced by solo", and
         each section lists them under silenced_by_solo, not playing. "audit" then lists, one line each, what
-        live_audit flags (duplicate names, clips under a 16th or past END, leftovers, mutes, unused seats).
+        live_audit flags (duplicate names, clips under a 16th, off the grid or past END, leftovers, mutes,
+        unused seats).
         "heard" says in one line how many tracks reach the master in the bar at the playhead
         and which play there unheard, and why (live_heard for any bars or a scene).
 
@@ -141,7 +142,10 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         """What in the open set will trip the work up, in one read-only pass; run it before any work.
         issues, one line each: tracks sharing a name (live_track and the recorder refuse it; the line gives
         their positions and the 'HOOK#2' form that addresses each), arrangement clips under a 16th (all but
-        silent), clips past the END locator and a missing START or END locator, leftover REC / CAND /
+        silent), grid: a MIDI or looped audio clip starting or ending off the 16th grid, clips overlapping, a gap
+        under a bar between two clips inside one section ("KICK: clip 'kick' at 49.03-53 starts off the grid",
+        "HAT: a 2-beat gap at 52.5-53 between 'A' and 'B', inside GROOVE A"; a vocal cut in its breaths is left
+        alone), clips past the END locator and a missing START or END locator, leftover REC / CAND /
         BUILD LOOP tracks and CANDIDATES scenes, a solo and what it silences, muted tracks, and tracks with
         an instrument loaded (Simpler, Sampler, a rack, a plug-in instrument) but no clip in the arrangement:
         a seat to use before adding a track. sidechain: every Kickstart and every device with its sidechain
