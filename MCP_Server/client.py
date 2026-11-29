@@ -35,8 +35,8 @@ from MCP_Server.connection import AbletonError, NotSent, open_connection
 # The Remote Script's own waits when it has no script_info to tell them (before the handshake shipped): the jobs
 # dispatch._LONG gives 60 s, plus live_scenes (duplicate copies every clip) and live_warp (marker by marker), which
 # 29.11.2026 gave only 15 s here while Live worked on them longer.
-LONG = ("lom_batch", "live_batch", "live_overview", "live_audit", "live_track", "live_notes_read", "live_notes_write",
-        "live_clips", "live_load", "live_scenes", "live_warp")
+LONG = ("lom_batch", "live_batch", "live_overview", "live_audit", "live_heard", "live_track", "live_notes_read",
+        "live_notes_write", "live_clips", "live_load", "live_scenes", "live_warp")
 SCRIPT_LONG_S, SCRIPT_DEFAULT_S = 60.0, 10.0
 MARGIN_S = 5.0  # the socket waits this much longer than Live's main thread, so Live's own "Timeout" reply comes first
 
@@ -146,6 +146,9 @@ class Live:
 
     def audit(self) -> dict:
         return self.call("live_audit")
+
+    def heard(self, bars: str | None = None, scene: str | int | None = None, tracks: list[str] | None = None) -> dict:
+        return self.call("live_heard", bars=bars, scene=scene, tracks=tracks)
 
     def track(self, track: str, response_format: str = "concise") -> dict:
         return self.call("live_track", track=track, response_format=response_format)

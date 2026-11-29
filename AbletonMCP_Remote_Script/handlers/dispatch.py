@@ -1190,6 +1190,10 @@ def _get_registry():
             "handler": live.audit,
             "modifying": True,
         },
+        "live_heard": {
+            "handler": live.heard,
+            "modifying": True,
+        },
         "live_track": {
             "handler": live.track,
             "modifying": True,
@@ -1417,7 +1421,7 @@ def _simpler_region(song, p, ctrl):
 
 
 # Jobs that can outlast the usual 10 s on Live's main thread (a big set, a browser scan, many clips).
-_LONG = ("lom_batch", "live_batch", "live_overview", "live_audit", "live_track", "live_notes_read", "live_notes_write", "live_clips", "live_load")
+_LONG = ("lom_batch", "live_batch", "live_overview", "live_audit", "live_heard", "live_track", "live_notes_read", "live_notes_write", "live_clips", "live_load")
 
 
 def timeout(command_type):
@@ -1508,7 +1512,7 @@ _CATEGORY = {
                                   missing="list"),
     "record_arrangement": {"record", "playback"}, "place_clips": "structure", "fill_session_gaps": "structure",
     "record_automation": {"record", "playback"},
-    "live_overview": None, "live_audit": None, "live_track": None, "live_set": _set_category,
+    "live_overview": None, "live_audit": None, "live_heard": None, "live_track": None, "live_set": _set_category,
     "live_batch": _batch_category, "live_notes_read": None, "live_notes_write": "edit",
     "live_clips": _by_action({"delete": "delete"}),
     "live_tracks": _by_action({"delete": "delete", "create": "structure", "duplicate": "structure"}),

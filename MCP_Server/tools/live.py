@@ -31,7 +31,8 @@ INSTRUCTIONS = """Ableton Live, the set that is open right now. Conventions ever
   A bare number is Live's raw value; prefer the shown text.
 - Session view: name the scene, or give its number (1 is the top scene). With scene=, the notes tools read and write
   that slot's clip, its bars counted from the clip's start; live_scenes lists them, live_clips("to_arrangement") copies them.
-- Start with live_overview to know the set (its "audit" lines say what will trip the work up; live_audit adds the sidechain map),
+- Start with live_overview to know the set (its "audit" lines say what will trip the work up; live_audit adds the sidechain map;
+  its "heard" line says what reaches the master at the playhead, live_heard for any bars or a scene, before any A/B or take),
   live_track to see one track's devices and settings. Use live_lom only for what no other tool covers.
 """
 
@@ -132,7 +133,10 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         are not heard. When anything is soloed, "warning"
         and "soloed" come first, the tracks Live silences via solo carry the flag "silenced by solo", and
         each section lists them under silenced_by_solo, not playing. "audit" then lists, one line each, what
-        live_audit flags (duplicate names, clips under a 16th or past END, leftovers, mutes, unused seats).
+        live_audit flags (duplicate names, clips under a 16th, off the grid or past END, leftovers, mutes,
+        unused seats).
+        "heard" says in one line how many tracks reach the master in the bar at the playhead
+        and which play there unheard, and why (live_heard for any bars or a scene).
 
         response_format "concise" gives clip bars as merged spans ("17-48, 65-208"); "detailed" lists each
         clip by name and bars, plus pan and sends per track.
@@ -152,7 +156,10 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         """What in the open set will trip the work up, in one read-only pass; run it before any work.
         issues, one line each: tracks sharing a name (live_track and the recorder refuse it; the line gives
         their positions and the 'HOOK#2' form that addresses each), arrangement clips under a 16th (all but
-        silent), clips past the END locator and a missing START or END locator, leftover REC / CAND /
+        silent), grid: a MIDI or looped audio clip starting or ending off the 16th grid, clips overlapping, a gap
+        under a bar between two clips inside one section ("KICK: clip 'kick' at 49.03-53 starts off the grid",
+        "HAT: a 2-beat gap at 52.5-53 between 'A' and 'B', inside GROOVE A"; a vocal cut in its breaths is left
+        alone), clips past the END locator and a missing START or END locator, leftover REC / CAND /
         BUILD LOOP tracks and CANDIDATES scenes, a solo and what it silences, muted tracks, and tracks with
         an instrument loaded (Simpler, Sampler, a rack, a plug-in instrument) but no clip in the arrangement:
         a seat to use before adding a track. sidechain: every Kickstart and every device with its sidechain
@@ -164,6 +171,31 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
                              "sidechain": [{"device": "Compressor", "keyed_by": "👊 KICK / Post FX", "tracks": ["PAD"]}]}
         """
         return out(call("live_audit"))
+
+    @mcp.tool(annotations=_read("What reaches the master"))
+    def live_heard(ctx: Context, bars: str | None = None, scene: str | int | None = None,
+                   tracks: list[str] | None = None) -> str:
+        """What is heard, per track: for the bar at the playhead (no arguments), for bars, or for a Session scene as
+        if it were fired. Run it before any A/B, recording or measurement, and before saying a part is in: "in the
+        set" is not "heard" (29.11.2026: an arrangement was built with the vocals muted).
+        heard: each track that reaches the master, with its volume as shown; via names the track it plays through
+        its input, session the Session clip it plays instead of the arrangement, notes_pass the MIDI effects its notes
+        pass (Chord, Pitch, Scale: what Live plays is not the MIDI written).
+        silent: each track that plays there and is NOT heard, with why: "track muted", "group '🥁 DRUMS' muted",
+        "solo elsewhere: 'SERUM' soloed", "track fader at -inf dB", "track with its instrument 'Serum 2' off",
+        "track shut by Utility 'Fade' gain -inf dB", "track output Sends Only: …", "clip muted: 'Vox A'",
+        "monitor In: …", "offline media: …", "Session clip 'X' (scene 3) overrides the arrangement…",
+        "stopped in Session (Back to Arrangement is lit)…".
+        idle: tracks with nothing to play there. warnings: a solo, the master at -inf, Back to Arrangement lit.
+        tracks narrows the answer (a group brings its tracks). live_overview's "heard" line says the same for the
+        playhead's bar.
+
+        Examples:
+          live_heard()                                  -> what reaches the master where the playhead is
+          live_heard(bars="49-64")                      -> the drop: is the CLAP heard? why not?
+          live_heard(scene="LINE B", tracks=["🎤 VOX"])  -> would the vocal be heard if LINE B were fired
+        """
+        return out(run(lambda: live.heard(bars=bars, scene=scene, tracks=tracks)))
 
     @mcp.tool(annotations=_read("Read one track or device"))
     def live_track(ctx: Context, track: str, response_format: Format = "concise") -> str:
@@ -573,8 +605,11 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         in dB on each kick and how long until it is back within 1 dB, against the kick group (else the kick track;
         or `kick`); the median over the kicks the track sounds across, with the IQR of the dips, and "not
         measurable" when it sounds across fewer than half (a sparse bass: its gaps are not a duck). tracks narrows the answer (a group brings its tracks); every track is metered either way.
-        Refused while anything is soloed, and while the transport plays unless follow=True, which meters the bars
-        as Live plays through them and touches nothing.
+        Refused while anything is soloed, and while the transport plays inside or past the bars; playing before
+        them it follows on its own (note says so), as follow=True does: meters the bars as Live plays through them
+        and touches nothing. "silent" lists the tracks that read silent, silent_why why the set says some are not
+        heard; a track in a loud group that reads silent while the set says it is heard is listed under
+        "unreliable" instead: the meter failed, so record it (dj produce record) for its level.
 
         Examples:
           live_meters("49-64")                                  -> the drop: what is loudest, what pumps how much
