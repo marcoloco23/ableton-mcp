@@ -359,6 +359,10 @@ class Song:
     def can_undo(self):
         return bool(self.history)
 
+    @property
+    def can_redo(self):
+        return bool(self.future)
+
     def begin_undo_step(self):
         self.steps = getattr(self, "steps", []) + ["begin"]
 

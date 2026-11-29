@@ -8,8 +8,10 @@ from __future__ import absolute_import, print_function, unicode_literals
 
 import bisect
 import collections
+import difflib
 import re
-from . import tracks, browser, devices, arrangement, audio, automation, params, lom, live, pump
+import time
+from . import tracks, browser, devices, arrangement, audio, automation, params, lom, live, pump, legacy, policy
 
 
 def _resolve_track(song, track_index, track_type):
@@ -28,7 +30,7 @@ def _resolve_track(song, track_index, track_type):
 
 def _get_track_routing(song, p, ctrl):
     """Get output routing info for a track."""
-    track_index = p.get("track_index", 0)
+    track_index = legacy.track_index(p)
     track_type = p.get("track_type", "track")
     track = _resolve_track(song, track_index, track_type)
 
@@ -72,7 +74,7 @@ def _get_track_routing(song, p, ctrl):
 
 def _set_track_routing(song, p, ctrl):
     """Set output routing for a track by display name."""
-    track_index = p.get("track_index", 0)
+    track_index = legacy.track_index(p)
     track_type = p.get("track_type", "track")
     output_type = p.get("output_type", None)
     output_channel = p.get("output_channel", None)
@@ -122,8 +124,8 @@ def _fire_clip_slot(song, p, ctrl):
     into a new session clip (used for resampling capture). Unlike fire_clip,
     it does not error on empty slots.
     """
-    track_index = p.get("track_index", 0)
-    slot_index = p.get("slot_index", 0)
+    track_index = legacy.need(p, "track_index")
+    slot_index = legacy.need(p, "slot_index")
     track = song.tracks[track_index]
     slot = track.clip_slots[slot_index]
     slot.fire()
@@ -149,7 +151,7 @@ def _set_clip_quantization(song, p, ctrl):
 
 def _get_input_routing(song, p, ctrl):
     """Get input routing + monitoring info for a track (for resampling capture setup)."""
-    track = _resolve_track(song, p.get("track_index", 0), p.get("track_type", "track"))
+    track = _resolve_track(song, legacy.track_index(p), p.get("track_type", "track"))
     current = None
     try:
         rt = track.input_routing_type
@@ -183,7 +185,7 @@ def _set_input_routing(song, p, ctrl):
         input_type: display name to match (substring ok), e.g. "Resampling"
         monitor: "in"|"auto"|"off" or 0/1/2 (Live: 0=In, 1=Auto, 2=Off)
     """
-    track = _resolve_track(song, p.get("track_index", 0), p.get("track_type", "track"))
+    track = _resolve_track(song, legacy.track_index(p), p.get("track_type", "track"))
     input_type = p.get("input_type", None)
     monitor = p.get("monitor", None)
     result = {"name": track.name}
@@ -215,9 +217,9 @@ def _set_input_routing(song, p, ctrl):
 
 def _move_device(song, p, ctrl):
     """Move a device to a new position on a track."""
-    track_index = p.get("track_index", 0)
-    device_index = p.get("device_index", 0)
-    new_position = p.get("new_position", 0)
+    track_index = legacy.track_index(p)
+    device_index = legacy.need(p, "device_index")
+    new_position = legacy.need(p, "new_position")
     track_type = p.get("track_type", "track")
     track = devices.resolve_track(song, track_index, track_type)
     device_list = list(track.devices)
@@ -963,17 +965,18 @@ def _record_automation(song, p, ctrl):
 # Registry of dynamically dispatched commands.
 # Key: command name, Value: (handler_func, param_extractor, needs_main_thread)
 def _get_registry():
-    """Build registry fresh each call so hot-reload picks up changes."""
-    return {
+    """Build registry fresh each call so hot-reload picks up changes. Each entry's category (what it changes, for the
+    safety policy; None for a read) is in _CATEGORY below; the legacy index commands come from legacy.registry()."""
+    reg = {
         "set_return_track_name": {
             "handler": lambda song, p, ctrl: tracks.set_return_track_name(
-                song, p.get("return_index", 0), p.get("name", ""), ctrl
+                song, legacy.need(p, "return_index"), p.get("name", ""), ctrl
             ),
             "modifying": True,
         },
         "load_on_return_track": {
             "handler": lambda song, p, ctrl: browser.load_on_return_track(
-                song, p.get("return_index", 0), p.get("uri", ""), ctrl
+                song, legacy.need(p, "return_index"), p.get("uri", ""), ctrl
             ),
             "modifying": True,
         },
@@ -1000,8 +1003,8 @@ def _get_registry():
         "inspect_arrangement_clip": {
             "handler": lambda song, p, ctrl: arrangement.inspect_arrangement_clip(
                 song,
-                p.get("track_index", 0),
-                p.get("arrangement_clip_index", 0),
+                legacy.need(p, "track_index"),
+                legacy.need(p, "arrangement_clip_index"),
                 ctrl,
             ),
             "modifying": False,
@@ -1009,7 +1012,7 @@ def _get_registry():
         "delete_arrangement_clip": {
             "handler": lambda song, p, ctrl: arrangement.delete_arrangement_clip(
                 song,
-                p.get("track_index", 0),
+                legacy.need(p, "track_index"),
                 p.get("start_time", None),
                 p.get("end_time", None),
                 p.get("arrangement_clip_index", None),
@@ -1026,8 +1029,8 @@ def _get_registry():
         "set_clip_gain": {
             "handler": lambda song, p, ctrl: audio.set_clip_gain(
                 song,
-                p.get("track_index", 0),
-                p.get("clip_index", 0),
+                legacy.need(p, "track_index"),
+                legacy.need(p, "clip_index"),
                 p.get("gain", 0.5),
                 ctrl,
             ),
@@ -1036,8 +1039,8 @@ def _get_registry():
         "set_clip_source_bpm": {
             "handler": lambda song, p, ctrl: audio.set_clip_source_bpm(
                 song,
-                p.get("track_index", 0),
-                p.get("clip_index", 0),
+                legacy.need(p, "track_index"),
+                legacy.need(p, "clip_index"),
                 p.get("source_bpm", 120.0),
                 p.get("duration_seconds", 0.0),
                 ctrl,
@@ -1047,8 +1050,8 @@ def _get_registry():
         "set_clip_pitch": {
             "handler": lambda song, p, ctrl: audio.set_clip_pitch(
                 song,
-                p.get("track_index", 0),
-                p.get("clip_index", 0),
+                legacy.need(p, "track_index"),
+                legacy.need(p, "clip_index"),
                 p.get("pitch_coarse", 0),
                 p.get("pitch_fine", 0.0),
                 ctrl,
@@ -1058,9 +1061,9 @@ def _get_registry():
         "copy_arrangement_to_session": {
             "handler": lambda song, p, ctrl: arrangement.copy_arrangement_to_session(
                 song,
-                p.get("track_index", 0),
-                p.get("arrangement_clip_index", 0),
-                p.get("clip_slot_index", 0),
+                legacy.need(p, "track_index"),
+                legacy.need(p, "arrangement_clip_index"),
+                legacy.need(p, "clip_slot_index"),
                 ctrl,
             ),
             "modifying": True,
@@ -1072,8 +1075,8 @@ def _get_registry():
         "relocate_track": {
             "handler": lambda song, p, ctrl: tracks.relocate_track(
                 song,
-                p.get("source_index", 0),
-                p.get("target_index", 0),
+                legacy.need(p, "source_index"),
+                legacy.need(p, "target_index"),
                 p.get("device_uris", None),
                 ctrl,
             ),
@@ -1122,7 +1125,7 @@ def _get_registry():
         "create_arrangement_automation": {
             "handler": lambda song, p, ctrl: automation.create_arrangement_automation(
                 song,
-                p.get("track_index", 0),
+                legacy.need(p, "track_index"),
                 p.get("parameter_name", "Volume"),
                 p.get("automation_points", []),
                 start_bar=p.get("start_bar", 1),
@@ -1267,7 +1270,26 @@ def _get_registry():
             "handler": lambda song, p, ctrl: _record_check(song, p, ctrl),
             "modifying": True,  # reads Live: the main thread
         },
+        "script_info": {
+            "handler": lambda song, p, ctrl: _script_info(song, p, ctrl),
+            "modifying": True,  # asks Live its version: the main thread
+        },
+        "hands_off": {
+            "handler": lambda song, p, ctrl: _hands_off(song, p, ctrl),
+            "modifying": False,  # writes the safety file, touches nothing in Live
+        },
+        "live_undo": {
+            "handler": lambda song, p, ctrl: _live_undo(song, p, ctrl),
+            "modifying": True,
+        },
+        "live_redo": {
+            "handler": lambda song, p, ctrl: _live_undo(song, p, ctrl, redo=True),
+            "modifying": True,
+        },
     }
+    for name, entry in legacy.registry().items():
+        reg.setdefault(name, entry)  # set_return_track_name, load_on_return_track: both had them, one behaviour
+    return reg
 
 
 def _lom_batch(song, p, ctrl):
@@ -1404,8 +1426,12 @@ def timeout(command_type):
 
 
 def is_known(command_type):
-    """Check if this command is in the dynamic registry."""
-    return command_type in _get_registry()
+    """Check if this command is in the dynamic registry (or is an MCP tool name for one)."""
+    try:
+        resolve(command_type, {})
+        return True
+    except ValueError:
+        return False
 
 
 def is_modifying(command_type):
@@ -1416,14 +1442,460 @@ def is_modifying(command_type):
     return False
 
 
-def execute(command_type, params, song, ctrl):
-    """Execute a dynamically registered command."""
+# --- what each command changes: the safety policy's categories (W1.3, 29.11.2026) ----------------
+#
+# None is a read. A command missing here (and in legacy.registry) counts as "edit": a new command that nobody
+# classified must not pass hands-off as a read. lom_* are classified by the attribute or method they reach
+# (critique B: 134 raw heredocs on 28-29.11 went through them, and lom_call reaches start_playing and delete_track).
+
+def _by_action(table, default="edit", missing=None, key="action"):
+    return lambda p: table.get(p.get(key, missing), default)
+
+
+def _transport_category(p):
+    out = set()
+    if p.get("play") is not None or p.get("position_bar") is not None:
+        out.add("playback")
+    if p.get("record") is not None:
+        out.add("record")
+    if any(p.get(k) is not None for k in ("tempo", "loop_bars", "loop", "metronome")):
+        out.add("edit")
+    return out
+
+
+def _set_category(p):
+    """live_set by what each target ends in: a mixer setting, routing, arm, or a device parameter (edit)."""
+    out = set()
+    for change in p.get("changes") or []:
+        last = str(change.get("target", "") if isinstance(change, dict) else "").rsplit("/", 1)[-1].strip().lower()
+        if last in ("volume", "pan", "mute", "solo") or last.startswith("send "):
+            out.add("mixer")
+        elif last in ("output", "output channel", "input", "input channel", "monitor"):
+            out.add("routing")
+        elif last == "arm":
+            out.add("record")
+        else:
+            out.add("edit")
+    return out or {"edit"}
+
+
+def _batch_category(p):
+    out = set()
+    for job in p.get("jobs") or []:
+        name = job.get("do") if isinstance(job, dict) else None
+        out |= categories(name, job) if name else {"edit"}
+    return out or {"edit"}
+
+
+def _meters_category(p):
+    action = p.get("action", "status")
+    if action == "status" or (action == "start" and p.get("follow")):
+        return None  # follow plays nothing and sets nothing: it reads the meters while Marc plays
+    return "playback"
+
+
+_CATEGORY = {
+    "set_return_track_name": "edit", "load_on_return_track": "structure", "load_on_master_track": "structure",
+    "move_device": "structure", "get_track_meters": None, "inspect_arrangement_clip": None,
+    "delete_arrangement_clip": "delete", "get_all_clip_gains": None, "set_clip_gain": "edit",
+    "set_clip_source_bpm": "edit", "set_clip_pitch": "edit", "copy_arrangement_to_session": "structure",
+    "get_group_structure": None, "relocate_track": {"structure", "delete"}, "move_to_group": {"structure", "delete"},
+    "get_track_routing": None, "set_track_routing": "routing", "get_input_routing": None, "set_input_routing": "routing",
+    "fire_clip_slot": "playback", "stop_all_clips": "playback", "set_clip_quantization": "edit",
+    "create_arrangement_automation": "edit", "get_project_overview": None,
+    "build_arrangement": {"structure", "delete"},
+    "manage_locators": _by_action({"list": None, "delete_all": "delete", "replace_all": {"delete", "structure"}},
+                                  missing="list"),
+    "record_arrangement": {"record", "playback"}, "place_clips": "structure", "fill_session_gaps": "structure",
+    "record_automation": {"record", "playback"},
+    "live_overview": None, "live_audit": None, "live_track": None, "live_set": _set_category,
+    "live_batch": _batch_category, "live_notes_read": None, "live_notes_write": "edit",
+    "live_clips": _by_action({"delete": "delete"}),
+    "live_tracks": _by_action({"delete": "delete", "create": "structure", "duplicate": "structure"}),
+    "live_transport": _transport_category,
+    "live_locators": _by_action({"list": None, "delete": "delete"}, missing="list"),
+    "live_load": "structure",
+    "live_scenes": _by_action({"list": None, "create": "structure", "duplicate": "structure", "delete": "delete",
+                               "fire": "playback"}, missing="list"),
+    "live_clip_envelope": "edit", "live_warp": "edit", "live_meters": _meters_category, "simpler_region": "edit",
+    "browser_find": None, "automate": {"record", "playback"}, "automate_check": None, "automate_status": None,
+    "record_check": None, "script_info": None, "hands_off": None, "live_undo": "undo", "live_redo": "undo",
+    "reload_handlers": None,
+}
+
+_ROUTING_ATTRS = ("current_monitoring_state",)
+_RECORD_ATTRS = ("arm", "record_mode", "session_record", "arrangement_overdub", "session_automation_record",
+                 "overdub", "punch_in", "punch_out")
+_PLAYBACK_ATTRS = ("is_playing", "current_song_time", "back_to_arranger", "metronome")
+_MIXER_ATTRS = ("mute", "solo", "volume", "panning", "crossfade_assign")
+_PLAYBACK_METHODS = ("start_playing", "stop_playing", "continue_playing", "play_selection", "fire", "stop",
+                     "stop_all_clips", "stop_clips", "jump", "jump_by", "jump_to_next_cue", "jump_to_prev_cue", "scrub_by",
+                     "set_fire_button_state")
+_RECORD_METHODS = ("trigger_session_record", "capture_midi")
+
+
+def _lom_category(name, p):
+    if name == "lom_get":
+        return None
+    if name == "lom_batch":
+        reg, out = _get_registry(), set()
+        for op in p.get("ops") or []:
+            n = op.get("op") if isinstance(op, dict) else None
+            n = n if n in reg else "lom_%s" % n
+            out |= categories(n, op) if n in reg else {"edit"}
+        return out or {"edit"}
+    try:
+        steps = lom.parse_path(str(p.get("path", "")))
+    except ValueError:
+        return "edit"
+    attrs = [a for kind, a in steps if kind == "attr"]
+    last = attrs[-1] if attrs else ""
+    in_mixer = "mixer_device" in attrs
+    if name == "lom_set_param" or (name == "lom_set" and steps and steps[-1][0] != "attr"):
+        return "mixer" if in_mixer else "edit"  # a parameter
+    if name == "lom_set":
+        if last.endswith("routing_type") or last.endswith("routing_channel") or last in _ROUTING_ATTRS:
+            return "routing"
+        if last in _RECORD_ATTRS:
+            return "record"
+        if last in _PLAYBACK_ATTRS:
+            return "playback"
+        return "mixer" if in_mixer or last in _MIXER_ATTRS else "edit"
+    # lom_call: by the method's name
+    if last in ("undo", "redo"):
+        return "undo"
+    if last.startswith(("get_", "is_")) or last == "str_for_value":
+        return None
+    if last in _PLAYBACK_METHODS:
+        return "playback"
+    if last in _RECORD_METHODS:
+        return "record"
+    if last == "set_or_delete_cue":
+        return {"structure", "delete"}  # it deletes the locator when one is at the playhead
+    if last.startswith(("delete_", "remove_", "clear_")):
+        return "delete"
+    if last.startswith(("create_", "duplicate_", "insert_", "move_", "capture_and_insert")) or last == "load_item":
+        return "structure"
+    return "edit"
+
+
+def categories(name, p=None):
+    """What a command would change, as a set of policy.CATEGORIES; empty for a read."""
+    p = p or {}
+    if name in ("lom_get", "lom_set", "lom_call", "lom_set_param", "lom_batch"):
+        rule = _lom_category(name, p)
+    elif name in _CATEGORY:
+        rule = _CATEGORY[name]
+    else:
+        entry = legacy.registry().get(name)
+        rule = entry["category"] if entry is not None else "edit"
+    if callable(rule):
+        rule = rule(p)
+    if rule is None:
+        return set()
+    return {rule} if isinstance(rule, str) else set(rule)
+
+
+# --- MCP tool names as commands (W1.2a, 29.11.2026) ------------------------------------------------
+#
+# 32 unknown-command errors on 28-29.11, 22 of them live_browser_find: a raw send_command used the tool's name.
+
+_ALIASES = {"live_browser_find": "browser_find", "live_simpler": "simpler_region", "live_automate": "automate",
+            "live_automate_status": "automate_status", "live_reload_handlers": "reload_handlers"}
+_RENAMES = {"live_simpler": {"simpler": "target"}}  # the tool's argument -> the command's
+_SERVER_ONLY = {
+    "live_save": "live_save runs in the MCP server (Cmd+S by osascript, checked on disk), not in Live: call the MCP "
+                 "tool, or MCP_Server.live_save from Python",
+    "live_automation": "live_automation reads the saved .als in the MCP server, not in Live: call the MCP tool, or "
+                       "MCP_Server.saved_set.lanes from Python",
+    "live_memory": "live_memory reads Live's memory from macOS in the MCP server, not in Live: call the MCP tool, or "
+                   "MCP_Server.live_memory from Python",
+}
+
+
+def _known_names():
+    return sorted(set(_get_registry()) | set(_ALIASES) | set(_SERVER_ONLY) | {"live_lom", "reload_handlers"})
+
+
+def unknown(command_type):
+    close = difflib.get_close_matches(str(command_type), _known_names(), 3, 0.5)
+    shown = ["'%s'%s" % (c, " (= %s)" % _ALIASES[c] if c in _ALIASES else "") for c in close]
+    return "Unknown command: %s.%s script_info lists every command." % (
+        command_type, " Nearest: %s." % ", ".join(shown) if shown else "")
+
+
+def resolve(command_type, params):
+    """(command, params) for a command or an MCP tool's name; an unknown one is an error naming the nearest."""
+    name, p = command_type, dict(params or {})
+    if name == "live_lom":
+        op = p.pop("op", None)
+        if op not in ("get", "set", "call", "batch"):
+            raise ValueError("live_lom takes op get, set, call or batch, not %r" % (op,))
+        name = "lom_" + op
+    elif name in _SERVER_ONLY:
+        raise ValueError(_SERVER_ONLY[name])
+    elif name in _ALIASES:
+        if name == "live_automate":
+            if p.pop("saved", False):
+                raise ValueError("live_automate saved=True patches the saved .als in the MCP server, not in Live: "
+                                 "call the MCP tool, or MCP_Server.saved_set.patch from Python")
+            p.pop("open_set", None)
+        for a, b in _RENAMES.get(name, {}).items():
+            if a in p and b not in p:
+                p[b] = p.pop(a)
+        name = _ALIASES[name]
+    if name != "reload_handlers" and name not in _get_registry():
+        raise ValueError(unknown(command_type))
+    return name, p
+
+
+# --- the gate: every command passes it first, from __init__.py's _process_command ---------------
+
+def _running_job():
+    """A job still running in Live that keeps its connection's lease, or None."""
+    if _AUTOMATE.get("state") == "running":
+        return "an automate pass"
+    if getattr(live, "_METERS", {}).get("state") == "running":
+        return "a meters run"
+    return None
+
+
+def gate(command_type, params, client_id=None, ctrl=None):
+    """Resolve the name, then refuse what the safety policy or the write lease forbids. -> (command, params).
+    On the socket thread, before anything reaches Live."""
+    name, p = resolve(command_type, params)
+    cats = categories(name, p)
+    pol = policy.load()
+    policy.check(pol, name, cats, asked=command_type)
+    if cats:
+        policy.take(ctrl, client_id, name, pol["lease_idle_s"], running=_running_job())
+    return name, p
+
+
+def release(client_id, ctrl=None):
+    """The connection closed: its write lease goes (or when its running job ends)."""
+    policy.release(ctrl, client_id, running=_running_job())
+
+
+# --- running a command: the main thread, its deadline, its undo step -------------------------------
+
+# Commands that keep or count their own undo steps, or whose work lands on later ticks (critique L: their step
+# would close before Live does it): never wrapped.
+_OWN_UNDO = ("live_batch", "automate", "automate_check", "live_meters", "record_arrangement", "record_automation",
+             "live_locators", "create_locator", "live_undo", "live_redo", "hands_off", "script_info")
+_RECENT = collections.deque(maxlen=32)  # (command, started, ended) of the commands that ran on the main thread
+_NOW = {}                               # the one running now: {"name", "since"}
+
+
+def _wraps_undo(name, p, entry):
+    if not entry.get("undo", True) or name in _OWN_UNDO:
+        return False
+    cats = categories(name, p)
+    return bool(cats) and "undo" not in cats
+
+
+def _journal(ctrl):
+    j = getattr(ctrl, "_mcp_undo_journal", None) if ctrl is not None else None
+    if j is None:
+        j = {"undo": collections.deque(maxlen=64), "redo": collections.deque(maxlen=64)}
+        if ctrl is not None:
+            try:
+                ctrl._mcp_undo_journal = j
+            except Exception:
+                pass
+    return j
+
+
+def execute(command_type, params, song, ctrl, client_id=None):
+    """Execute a registered command. A write is one step in Live's undo (W1.4, 29.11.2026): a 12-change live_set
+    or a 24-copy duplicate cost Marc as many Cmd+Z, and "revert on first loss" needs one. The step is closed
+    whatever happens, so Live's undo is never left open."""
     reg = _get_registry()
     if command_type not in reg:
-        raise ValueError("Unknown dynamic command: " + command_type)
-    if reg[command_type].get("modifying", False):  # on the main thread, where a timer may start
+        raise ValueError(unknown(command_type))
+    entry = reg[command_type]
+    if entry.get("modifying", False):  # on the main thread, where a timer may start
         pump.install(ctrl)
-    return reg[command_type]["handler"](song, params, ctrl)
+    begin, end = getattr(song, "begin_undo_step", None), getattr(song, "end_undo_step", None)
+    if begin is None or end is None or not _wraps_undo(command_type, params or {}, entry):
+        return entry["handler"](song, params, ctrl)
+    begin()
+    failed = True
+    try:
+        result = entry["handler"](song, params, ctrl)
+        failed = False
+        return result
+    finally:
+        end()
+        j = _journal(ctrl)
+        j["undo"].append({"command": command_type, "client": client_id, "at": time.strftime("%H:%M:%S"),
+                          "failed": failed})
+        j["redo"].clear()  # as in Live: a new step drops what could be redone
+
+
+def _behind(queued):
+    """What held Live's main thread while a command waited since `queued`."""
+    if _NOW.get("name"):
+        return "%s (running for %.1f s)" % (_NOW["name"], time.time() - _NOW["since"])
+    held = [(b - a, n) for n, a, b in _RECENT if b >= queued]
+    if held:
+        took, name = max(held)
+        return "%s (%.1f s)" % (name, took)
+    return "Live's own work (no command ran meanwhile)"
+
+
+def run(command_type, params, song, ctrl, client_id=None):
+    """The whole of one command, from the socket thread: -> the response, {status, result} or {status, message}.
+
+    A main-thread command waits up to timeout(command) for Live. It has its own deadline, timeout - 1 (critique G,
+    29.11.2026: the pump dropped every task after 9 s, so a long job queued behind another long one was dropped
+    unrun while its caller waited a minute to hear "may still be finishing it"). Past it, the command is not run
+    and its caller hears so at once."""
+    reg = _get_registry()
+    if command_type not in reg:
+        return {"status": "error", "message": unknown(command_type)}
+    entry = reg[command_type]
+    params = params or {}
+    note = "one step: one Cmd+Z takes this command back" if _wraps_undo(command_type, params, entry) else None
+
+    def ok(result):
+        out = {"status": "success", "result": result}
+        if note:
+            out["undo"] = note
+        return out
+
+    if not entry.get("modifying", False):
+        return ok(execute(command_type, params, song, ctrl, client_id))
+    try:
+        import Queue as queue  # Python 2
+    except ImportError:
+        import queue
+    wait = timeout(command_type)
+    box, queued = queue.Queue(), time.time()
+
+    def dropped(waited):
+        box.put({"status": "error", "message": (
+            "%s was dropped unrun after %.1f s behind %s: Live's main thread was busy. Nothing was done; it is "
+            "safe to send again." % (command_type, waited, _behind(queued)))})
+
+    def task():
+        waited = time.time() - queued
+        if waited > wait - 1:  # also when it came on Live's own tick, where the pump's check does not run
+            return dropped(waited)
+        _NOW.update({"name": command_type, "since": time.time()})
+        try:
+            box.put(ok(execute(command_type, params, song, ctrl, client_id)))
+        except Exception as e:
+            log = getattr(ctrl, "log_message", None)
+            if log:
+                import traceback
+                log("Error in %s: %s\n%s" % (command_type, e, traceback.format_exc()))
+            box.put({"status": "error", "message": str(e)})
+        finally:
+            _RECENT.append((command_type, _NOW.get("since", queued), time.time()))
+            _NOW.clear()
+
+    task.deadline, task.dropped, task.label = wait - 1, dropped, command_type
+    try:
+        ctrl.schedule_message(0, task)
+    except AssertionError:
+        task()
+    try:
+        return box.get(timeout=wait)
+    except queue.Empty:
+        return {"status": "error", "message": (
+            "Timeout: Live took longer than {0:g} s on {1}. It may still be finishing it; "
+            "read the state before retrying.".format(wait, command_type))}
+
+
+# --- handshake, hands-off, undo ---------------------------------------------------------------------
+
+def _handlers_hash():
+    """A hash of the handler files as they were when this module was (re)loaded: the code that runs."""
+    import hashlib
+    import os
+    h = hashlib.sha1()
+    folder = os.path.dirname(os.path.abspath(__file__))
+    try:
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".py"):
+                with open(os.path.join(folder, name), "rb") as f:
+                    h.update(name.encode("utf-8") + b"\0" + f.read())
+    except Exception:
+        return None
+    return h.hexdigest()[:12]
+
+
+_HANDLERS_HASH = _handlers_hash()
+
+
+def _script_info(song, p, ctrl):
+    """What runs in Live (W1.5): __init__.py's BUILD_ID as loaded (critique D: the file on disk may be newer than the
+    code Live runs; only a restart loads it), the handlers as last reloaded, Live's version, every command."""
+    version = None
+    try:
+        app = ctrl.application()
+        version = "%s.%s.%s" % (app.get_major_version(), app.get_minor_version(), app.get_bugfix_version())
+    except Exception:
+        pass
+    pol = policy.load()
+    return {
+        "build_id": getattr(ctrl, "build_id", None) or ("none: the __init__.py Live runs predates 29.11.2026; "
+                                                        "restart Live to load the new one"),
+        "handlers_hash": _HANDLERS_HASH,
+        "live_version": version,
+        "commands": sorted(_get_registry()),
+        "aliases": dict(_ALIASES, live_lom="lom_<op>"),
+        "long": list(_LONG),
+        "timeouts": {"default": timeout(""), "long": timeout(_LONG[0])},
+        "policy": dict((k, pol[k]) for k in ("path", "exists", "error", "read_only", "allow", "deny_commands",
+                                             "lease_idle_s")),
+        "lease": policy.lease_view(ctrl),
+    }
+
+
+def _hands_off(song, p, ctrl):
+    """on: true -> Live is Marc's: every write refused, reads still work (read_only in the safety file). So the
+    assistant can lock itself out while Marc plays or exports. on: false switches it back."""
+    if p.get("on") is None:
+        raise ValueError("hands_off needs on: true (Live is Marc's, reads only) or false")
+    pol = policy.set_read_only(lom.to_bool(p["on"], "on"))
+    return {"hands_off": pol["read_only"], "path": pol["path"],
+            "now": "every write is refused, reads work" if pol["read_only"] else "writes allowed by the policy"}
+
+
+def _live_undo(song, p, ctrl, redo=False):
+    """Live's Undo (or Redo) n times (1 by default), and what the tools did last. Live does not say what an undo
+    takes back, so the reply names the last steps the tools made: if Marc changed the set after them, his change
+    was taken back first."""
+    n = int(p.get("n", 1))
+    if not 1 <= n <= 50:
+        raise ValueError("n is 1 to 50 steps, not %d" % n)
+    can = "can_redo" if redo else "can_undo"
+    done = 0
+    while done < n and bool(getattr(song, can, False)):
+        (song.redo if redo else song.undo)()
+        done += 1
+    j = _journal(ctrl)
+    src, dst = (j["redo"], j["undo"]) if redo else (j["undo"], j["redo"])
+    moved = []
+    for _ in range(done):
+        if src:
+            moved.append(src.pop())
+            dst.append(moved[-1])
+    out = {"redone" if redo else "undone": done, "asked": n, "can_undo": bool(getattr(song, "can_undo", False)),
+           "can_redo": bool(getattr(song, "can_redo", False))}
+    if done < n:
+        out["short"] = "Live had only %d step%s to %s" % (done, "" if done == 1 else "s", "redo" if redo else "undo")
+    if moved:
+        out["tool_steps"] = ["%s at %s%s" % (e["command"], e["at"], " (it failed partway)" if e["failed"] else "")
+                             for e in moved]
+        out["note"] = ("Live does not say what it %s. These were the tools' last steps; if Marc changed the set "
+                       "after them, his change came first." % ("redid" if redo else "undid"))
+    elif done:
+        out["note"] = "Live does not say what it %s, and no tool step was left to match: it was Marc's own." % (
+            "redid" if redo else "undid")
+    return out
 
 
 # ---------------------------------------------------------------------------
