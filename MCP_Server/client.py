@@ -157,8 +157,24 @@ class Live:
                    response_format: str = "concise") -> dict:
         return self.call("live_notes_read", track=track, bars=bars, scene=scene, response_format=response_format)
 
-    def browser_find(self, name: str = "", contains: str = "", roots: list[str] | None = None, limit: int = 10) -> dict:
-        return self.call("browser_find", name=name or None, contains=contains or None, roots=roots, limit=limit)
+    def focus(self) -> dict:
+        return self.call("live_focus")
+
+    def browser_find(self, name: str = "", contains: str = "", roots: list[str] | None = None, limit: int = 10,
+                     refresh: bool = False, wait_s: float = 20.0) -> dict:
+        """Live indexes its browser on its main thread a slice per tick (W1.9), so each answer may be partial; this
+        asks again until every root is indexed or `limit` matches are found, up to wait_s, and says in "stopped"
+        which roots it could not reach."""
+        body = dict(name=name or None, contains=contains or None, roots=roots, limit=limit)
+        result = self.call("browser_find", refresh=refresh or None, **body)
+        deadline = self._clock() + wait_s
+        while not result.get("complete") and len(result.get("matches", [])) < limit and self._clock() < deadline:
+            self._sleep(0.25)
+            result = self.call("browser_find", **body)
+        if not result.get("complete") and len(result.get("matches", [])) < limit:
+            result["stopped"] = ("after %g s the index had not reached %s; ask again to search them as it grows"
+                                 % (wait_s, ", ".join(result.get("not_searched") or [])))
+        return result
 
     def automation(self, target: str | None = None, plan: list[dict] | None = None) -> dict:
         """Arrangement automation from the saved set (MCP_Server/saved_set.py); plan= checks a pass's steps."""
@@ -179,8 +195,8 @@ class Live:
                                clock=self._clock), tracks, kick)
 
     # -- writing ----------------------------------------------------------------------------------------------
-    def set(self, changes: list[dict]) -> dict:
-        return self.call("live_set", changes=changes)
+    def set(self, changes: list[dict], override: bool = False) -> dict:
+        return self.call("live_set", changes=changes, override=override or None)
 
     def batch(self, jobs: list[dict], preview: bool = False) -> dict:
         return self.call("live_batch", jobs=jobs, preview=preview)
@@ -194,9 +210,12 @@ class Live:
                          clip_name=clip_name, scene=scene)
 
     def clips(self, action: str, bars: str | None = None, scene: str | int | None = None, track: str | None = None,
-              to_bar: int | None = None, times: int = 1, name: str | None = None, groove: str | None = None) -> dict:
+              to_bar: int | None = None, times: int = 1, name: str | None = None, groove: str | None = None,
+              clip: dict | None = None, overlap: bool = False, ok_if_empty: bool = False, overwrite: bool = False,
+              skip_muted: bool = True, clear: bool = False) -> dict:
         return self.call("live_clips", action=action, bars=bars, scene=scene, track=track, to_bar=to_bar, times=times,
-                         name=name, groove=groove)
+                         name=name, groove=groove, clip=clip, overlap=overlap or None, ok_if_empty=ok_if_empty or None,
+                         overwrite=overwrite or None, skip_muted=None if skip_muted else False, clear=clear or None)
 
     def scenes(self, action: str = "list", scene: str | int | None = None, name: str | None = None,
                response_format: str = "concise") -> dict:
@@ -208,33 +227,53 @@ class Live:
 
     def transport(self, play: bool | None = None, position_bar: float | None = None, loop_bars: str | None = None,
                   loop: bool | None = None, tempo: float | None = None, metronome: bool | None = None,
-                  record: bool | None = None) -> dict:
-        return self.call("live_transport", play=play, position_bar=position_bar, loop_bars=loop_bars, loop=loop,
-                         tempo=tempo, metronome=metronome, record=record)
+                  record: bool | None = None, locator: str | None = None, back_to_arrangement: bool | None = None,
+                  launch_quantization: str | None = None, groove_amount: str | float | None = None,
+                  swing_amount: str | float | None = None, root: str | None = None, scale: str | None = None,
+                  punch_in: bool | None = None, punch_out: bool | None = None, count_in: str | None = None) -> dict:
+        return self.call("live_transport", play=play, position_bar=position_bar, locator=locator, loop_bars=loop_bars,
+                         loop=loop, tempo=tempo, metronome=metronome, record=record,
+                         back_to_arrangement=back_to_arrangement, launch_quantization=launch_quantization,
+                         groove_amount=groove_amount, swing_amount=swing_amount, root=root, scale=scale,
+                         punch_in=punch_in, punch_out=punch_out, count_in=count_in)
+
+    def handback(self) -> dict:
+        return self.call("live_handback")
 
     def locators(self, action: str = "list", bar: float | None = None, name: str | None = None,
-                 locator: str | None = None, wait_s: float = 3.0) -> dict:
-        """List, set or delete locators. Live adds and removes a locator at the playhead on a later tick, so the
-        script answers "pending"; this polls the list until Live reports that locator done (about 4 ticks), and
-        returns all locators, with a warning when Live snapped it to another bar."""
-        result = self.call("live_locators", action=action, bar=bar, name=name, locator=locator)
+                 locator: str | None = None, locators: list[dict] | None = None, wait_s: float | None = None) -> dict:
+        """List, set or delete locators; locators=[{bar, name}, ...] sets a whole list in one call. Live adds and
+        removes a locator at the playhead on a later tick, so the script answers "pending" (with an id per queued
+        locator); this polls the list until Live reports every one done (about 4 ticks each, so 3 s plus 1 s a
+        locator) and returns all locators, with a warning naming any Live snapped to another bar."""
+        result = self.call("live_locators", action=action, bar=bar, name=name, locator=locator, locators=locators)
         if "pending" not in result:
             return result
+        ids = result.get("ids") or []
+        wanted = len(ids) or 1
+        wait_s = wait_s if wait_s is not None else 3.0 + len(ids)
+        what = f"the locator at bar {result['bar']:g}" if locators is None and "bar" in result else "the locators"
         deadline = self._clock() + wait_s
         mine, listed = [], {"locators": None}
-        while not mine:
+        while len(mine) < wanted or listed.get("queued"):
             if self._clock() >= deadline:
-                raise TimeoutError(f"Live did not finish the locator at bar {result['bar']:g} within {wait_s:g} s; "
+                raise TimeoutError(f"Live did not finish {what} within {wait_s:g} s; "
                                    f"locators now: {listed['locators']}")
             self._sleep(0.2)
             listed = self.call("live_locators", action="list")
-            mine = [r for r in listed.get("recent", []) if abs(r["asked_bar"] - result["bar"]) < 1e-6]
-        r = mine[-1]
-        if r.get("error"):
-            raise AbletonError(f"locator at bar {result['bar']:g}: {r['error']}; locators now: {listed['locators']}")
-        if action == "set" and abs(r["landed_bar"] - r["asked_bar"]) > 1e-3:
-            listed["warning"] = (f"Live placed '{name}' at bar {r['landed_bar']:g}, not {r['asked_bar']:g} "
-                                 "(Live snaps new locators; the locator is named where it landed)")
+            recent = listed.get("recent", [])
+            mine = ([r for r in recent if r.get("id") in ids] if ids else
+                    [r for r in recent if abs(r["asked_bar"] - result["bar"]) < 1e-6][-1:])
+        errors = [f"bar {r['asked_bar']:g}: {r['error']}" for r in mine if r.get("error")]
+        if errors:
+            raise AbletonError(f"locators: {'; '.join(errors)}; locators now: {listed['locators']}")
+        moved = [f"'{r.get('name', name)}' at bar {r['landed_bar']:g}, not {r['asked_bar']:g}" for r in mine
+                 if action == "set" and r.get("action", "set") == "set"
+                 and abs(r["landed_bar"] - r["asked_bar"]) > 1e-3]
+        if moved:
+            listed["warning"] = (f"Live placed {', '.join(moved)} (Live snaps new locators; each is named where "
+                                 "it landed)")
+        listed.pop("recent", None)
         return listed
 
     def load(self, track: str, item: str, scene: str | int | None = None, bar: float | None = None,

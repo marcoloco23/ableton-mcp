@@ -31,6 +31,8 @@ INSTRUCTIONS = """Ableton Live, the set that is open right now. Conventions ever
   A bare number is Live's raw value; prefer the shown text.
 - Session view: name the scene, or give its number (1 is the top scene). With scene=, the notes tools read and write
   that slot's clip, its bars counted from the clip's start; live_scenes lists them, live_clips("to_arrangement") copies them.
+- New tracks go where they belong with live_tracks("create", in_group=...): Live puts a track created after a group's
+  last track outside the group. "this clip" / "the knob I'm on" is live_focus; when the job is done, live_handback.
 - Start with live_overview to know the set (its "audit" lines say what will trip the work up; live_audit adds the sidechain map;
   its "heard" line says what reaches the master at the playhead, live_heard for any bars or a scene, before any A/B or take),
   live_track to see one track's devices and settings. Use live_lom only for what no other tool covers.
@@ -197,11 +199,24 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         """
         return out(run(lambda: live.heard(bars=bars, scene=scene, tracks=tracks)))
 
+    @mcp.tool(annotations=_read("What Marc is on"))
+    def live_focus(ctx: Context) -> str:
+        """What Marc has selected in Live, each as a target the other live_* tools take: track, device ("KICK /
+        Simpler", racks down their chains), parameter with its shown value ("PAD / Auto Filter / Frequency =
+        900 Hz"), scene (number and name) and detail_clip, the clip in Detail View ({track, name, bars} on the
+        arrangement, {track, name, scene} in Session). Use it for "this clip" or "the knob I'm on". Read-only.
+
+        Example:
+          live_focus()   -> {"track": "VOX", "device": "VOX / EQ Eight", "detail_clip": {"track": "VOX", "name": "vox", "bars": "97-104"}}
+        """
+        return out(run(live.focus))
+
     @mcp.tool(annotations=_read("Read one track or device"))
     def live_track(ctx: Context, track: str, response_format: Format = "concise") -> str:
         """One track in depth: volume, pan and sends as shown, routing (output, input, monitor), every
         device with every parameter's shown value (racks with their chains), and its clips' bars.
-        Name a device after the track to read only that device.
+        Name a device after the track to read only that device. A name that matches nothing exactly but is
+        close to exactly one name is read as that name, and resolved_as says so (reads only; writes never guess).
 
         "concise" gives each device's parameters as {name: shown value}; "detailed" adds raw value,
         min, max and, for switches and menus, the items to choose from.
@@ -214,10 +229,16 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         return out(call("live_track", track=track, response_format=response_format))
 
     @mcp.tool(annotations=_write("Set parameters and track settings", destructive=False, idempotent=True))
-    def live_set(ctx: Context, changes: list[Change]) -> str:
+    def live_set(ctx: Context, changes: list[Change], override: bool = False) -> str:
         """Set any number of parameters and track settings in one round trip, by the value Live shows.
         Every target and value is checked first; if one is wrong nothing is changed and each problem is
         listed. Returns each target's shown value before and after (keep it to undo).
+
+        A parameter with automation is refused: setting it would stop its lane silently. override=True sets it
+        anyway and says so; the value "re-enable" makes an overridden parameter follow its lane again. A shown
+        value past the end of its range is set to that end ("51L" -> 50L) and the change's notes say so. A device
+        that is the only one of its kind answers to the kind ("KICK / Simpler" after a sample renamed it), a
+        parameter to another spelling ("Dry Wet") or alias (Utility "Gain" is "Output"); resolved_as says how.
 
         target is "Track / Device / Param" or "Track / <setting>" with setting volume, pan, send A (or the
         return's name), mute, solo, arm (on/off), output, output channel, input, input channel (an option
@@ -230,8 +251,9 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
                     {"target": "BASS MID / volume", "value": "-6 dB"}])
           live_set([{"target": "PAD / send A-Reverb", "value": "-12 dB"}, {"target": "PAD / pan", "value": "15L"}])
           live_set([{"target": "RESAMPLE / input", "value": "Resampling"}, {"target": "RESAMPLE / monitor", "value": "Off"}])
+          live_set([{"target": "PAD / Auto Filter / Frequency", "value": "re-enable"}])   -> follows its lane again
         """
-        return out(call("live_set", changes=changes))
+        return out(run(lambda: live.set(changes, override=override)))
 
     @mcp.tool(annotations=_write("Run a whole job in one undo step", destructive=True, idempotent=False))
     def live_batch(ctx: Context, jobs: list[dict], preview: bool = False) -> str:
@@ -309,13 +331,16 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
     @mcp.tool(annotations=_write("Edit clips", destructive=True, idempotent=False))
     def live_clips(ctx: Context,
                    action: Literal["duplicate", "move", "delete", "mute", "unmute", "rename", "groove",
-                                   "to_arrangement"],
+                                   "to_arrangement", "set"],
                    bars: str | None = None, scene: str | int | None = None, track: str | None = None,
                    to_bar: int | None = None, times: int = 1, name: str | None = None,
-                   groove: str | None = None) -> str:
+                   groove: str | None = None, clip: dict[str, Any] | None = None, overlap: bool = False,
+                   ok_if_empty: bool = False, overwrite: bool = False, skip_muted: bool = True,
+                   clear: bool = False) -> str:
         """Act on clips on one track, or on every track when track is left out. With bars ("49-52",
-        inclusive): the arrangement clips that START in those bars. With scene (name, or number from 1):
-        the session clips in that scene.
+        inclusive): the arrangement clips that START in those bars (overlap=True: every clip that overlaps
+        them; the reply's "selected" says which rule chose). With scene (name, or number from 1): the session
+        clips in that scene. An empty choice is an error unless ok_if_empty=True, which answers clips: [].
 
         duplicate copies arrangement clips to to_bar, `times` copies back to back (the bars' length apart);
         move copies once to to_bar and deletes the originals (bars may not overlap); delete; mute / unmute;
@@ -323,18 +348,30 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         name, or "none" to take the groove off, and returns each clip's groove before and after (if Live
         refuses one clip, the clips before it get their old groove back). to_arrangement takes scene and
         bars: it fills those arrangement bars with the scene's clips, each repeated back to back at its own
-        length (exact, no real-time recording); a copy that would run past the bars is left out and listed.
-        Returns the clips it acted on. Cmd+Z in Live undoes each step.
+        length (exact, no real-time recording); a copy that would run past the bars is left out and listed;
+        muted tracks are skipped unless skip_muted=False, and clear=True deletes the clips inside the bars first.
+        duplicate, move and to_arrangement refuse to copy over clips already there, naming them, unless
+        overwrite=True.
+
+        set changes `clip` properties on every chosen clip, all checked first, put back if Live refuses one, and
+        each clip read back with where it now sounds: name; gain ("-3 dB"); pitch (semitones, "+2 st") and
+        pitch_fine (cents); warp (on/off) and warp_mode ("Complex Pro", "Beats", ...); loop (on/off, or "1-4" in the
+        clip's own bars: bar 1 is the clip's start); markers ("1-8", where it starts and stops playing);
+        launch_mode (Trigger, Gate, Toggle, Repeat); legato. Gain, pitch and warp are for audio clips.
 
         Examples:
           live_clips("mute", bars="113-176", track="BASS STK")
           live_clips("duplicate", bars="1-8", to_bar=17, times=24)          -> every track's 8-bar loop over 17-208
-          live_clips("to_arrangement", scene="DROP 1", bars="89-112")      -> the DROP 1 scene over its section
+          live_clips("to_arrangement", scene="DROP 1", bars="89-112", clear=True)   -> the DROP 1 scene over its section
+          live_clips("delete", track="VOX", bars="97-104", overlap=True, ok_if_empty=True)
+          live_clips("set", track="VOX", bars="97", clip={"gain": "-3 dB", "pitch": -2, "warp_mode": "Complex Pro"})
+          live_clips("set", track="PERC", scene="DROP 1", clip={"loop": "1-2"})
           live_clips("groove", track="CLOSED HAT", bars="1-208", groove="Swing MPC 3000 16ths 57")
-          live_clips("groove", track="KICK", bars="1-208", groove="none")   -> the kick carries no groove
         """
-        return out(call("live_clips", action=action, bars=bars, scene=scene, track=track, to_bar=to_bar, times=times,
-                        name=name, groove=groove))
+        return out(run(lambda: live.clips(action, bars=bars, scene=scene, track=track, to_bar=to_bar, times=times,
+                                          name=name, groove=groove, clip=clip, overlap=overlap,
+                                          ok_if_empty=ok_if_empty, overwrite=overwrite, skip_muted=skip_muted,
+                                          clear=clear)))
 
     @mcp.tool(annotations=_write("Session scenes", destructive=True, idempotent=False))
     def live_scenes(ctx: Context, action: Literal["list", "create", "duplicate", "rename", "fire", "delete"] = "list",
@@ -391,57 +428,94 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         """
         return out(call("live_tracks", action=action, track=track, name=name, kind=kind, in_group=in_group))
 
-    @mcp.tool(annotations=_write("Transport, tempo and loop", destructive=False, idempotent=True))
+    @mcp.tool(annotations=_write("Transport, tempo, loop and song settings", destructive=False, idempotent=True))
     def live_transport(ctx: Context, play: bool | None = None, position_bar: float | None = None,
-                       loop_bars: str | None = None, loop: bool | None = None, tempo: float | None = None,
-                       metronome: bool | None = None, record: bool | None = None) -> str:
-        """Set any of tempo, loop brace (bars, inclusive), loop on/off, metronome, playhead (bar), arrangement
-        record on/off and play/stop, then report the transport: playing, recording, position bar, tempo,
-        signature, loop, metronome. All arguments are checked before any is applied. Called with nothing,
-        it only reports.
+                       locator: str | None = None, loop_bars: str | None = None, loop: bool | None = None,
+                       tempo: float | None = None, metronome: bool | None = None, record: bool | None = None,
+                       back_to_arrangement: bool | None = None, launch_quantization: str | None = None,
+                       groove_amount: str | float | None = None, swing_amount: str | float | None = None,
+                       root: str | None = None, scale: str | None = None, punch_in: bool | None = None,
+                       punch_out: bool | None = None, count_in: str | None = None) -> str:
+        """Set any of tempo, loop brace (bars, inclusive), loop on/off, metronome, playhead (position_bar, or
+        locator: jump to a locator by name, while stopped), arrangement record on/off, Back to Arrangement (stops
+        every Session clip, then all tracks follow the arrangement), launch quantization ("1 Bar", "1/16", "None"),
+        the groove pool's global amount and the record swing ("40 %"), the song's root ("F", "Bb") and scale
+        ("Minor"), punch in/out, count-in ("None", "1 Bar", "2 Bars", "4 Bars") and play/stop. Then reports the
+        transport: playing, recording, position bar, tempo, signature, loop, metronome, launch quantization, groove,
+        swing, scale, punch, count-in, and "session" when tracks play Session clips. All arguments are checked
+        before any is applied. Called with nothing, it only reports.
 
         Examples:
           live_transport()                                        -> is it playing, where, what tempo
           live_transport(loop_bars="17-208", loop=True, position_bar=17, play=True)
           live_transport(play=False, record=False)               -> stop, and Arrangement Record off
+          live_transport(back_to_arrangement=True)               -> before any recording or automate pass
+          live_transport(locator="DROP 2", launch_quantization="1 Bar", root="F", scale="Minor")
         """
-        return out(call("live_transport", play=play, position_bar=position_bar, loop_bars=loop_bars, loop=loop,
-                        tempo=tempo, metronome=metronome, record=record))
+        return out(run(lambda: live.transport(play=play, position_bar=position_bar, locator=locator,
+                                              loop_bars=loop_bars, loop=loop, tempo=tempo, metronome=metronome,
+                                              record=record, back_to_arrangement=back_to_arrangement,
+                                              launch_quantization=launch_quantization, groove_amount=groove_amount,
+                                              swing_amount=swing_amount, root=root, scale=scale, punch_in=punch_in,
+                                              punch_out=punch_out, count_in=count_in)))
+
+    @mcp.tool(annotations=_write("Hand Live back to Marc", destructive=True, idempotent=True))
+    def live_handback(ctx: Context) -> str:
+        """Hand Live back after a job, in one call: stop the transport, Arrangement Record and the overdubs off,
+        disarm every track, unsolo, delete the recorder's leftover REC tracks ("REC <a track>" with no arrangement
+        clip), and Back to Arrangement. CAND tracks, CANDIDATES scenes and any other REC-named track are left and
+        listed (Marc may still be choosing). Returns fixed (what it changed), left (what it did not, and why;
+        saving is live_save) and the transport state.
+
+        Example:
+          live_handback()   -> {"fixed": ["stopped the transport", "unsoloed 'SERUM'", "Back to Arrangement"], "left": [...]}
+        """
+        return out(run(live.handback))
 
     @mcp.tool(annotations=_write("Arrangement locators", destructive=True, idempotent=True))
     def live_locators(ctx: Context, action: Literal["list", "set", "delete"] = "list", bar: float | None = None,
-                      name: str | None = None, locator: str | None = None) -> str:
+                      name: str | None = None, locator: str | None = None,
+                      locators: list[dict[str, Any]] | None = None) -> str:
         """List, add, rename or delete the arrangement locators (the section markers live_overview reads).
 
         set with bar and name names the locator at that bar, adding one if there is none; set with
-        locator (its current name) and name renames it. delete takes bar or locator. Live adds and removes
-        locators at the playhead, so adding or deleting needs playback stopped. Returns all locators.
+        locator (its current name) and name renames it; set with locators=[{"bar": 97, "name": "BREAK"}, ...]
+        does a whole list in one call (all checked first). delete takes bar or locator. Live adds and removes
+        locators at the playhead, so adding or deleting needs playback stopped; the playhead goes back where it
+        was afterwards. Waits until Live has placed every one. Returns all locators.
 
         Examples:
           live_locators()
           live_locators("set", bar=97, name="BREAK")
           live_locators("set", locator="BREAK", name="BREAK 1")
+          live_locators("set", locators=[{"bar": 1, "name": "START"}, {"bar": 97, "name": "BREAK"}, {"bar": 209, "name": "END"}])
         """
-        return out(run(lambda: live.locators(action, bar=bar, name=name, locator=locator)))
+        return out(run(lambda: live.locators(action, bar=bar, name=name, locator=locator, locators=locators)))
 
     @mcp.tool(annotations=_read("Search Live's browser"))
     def live_browser_find(ctx: Context, name: str = "", contains: str = "", roots: list[str] | None = None,
-                          limit: int = 10) -> str:
-        """Search Live's browser inside Live: by exact name, or by a case-insensitive part of a name.
-        roots: plugins, audio_effects, instruments, midi_effects, user_folders, packs (default all six),
-        searched breadth-first six levels down, which reaches a pack's presets (pack / Sounds / Suitcase
-        Piano / preset). Each match gives a path that live_load takes as item. Stops at `limit` matches
-        or after 4 s, and says how many items it searched and how long it took; naming fewer roots
-        finds deeper things sooner.
+                          limit: int = 10, refresh: bool = False) -> str:
+        """Search Live's browser inside Live: by name (ignoring case and a preset's extension, so "Basic Organ
+        Bass" finds "Basic Organ Bass.adv"), or by a case-insensitive part of a name. roots: sounds, drums,
+        instruments, audio_effects, midi_effects, plugins, user_folders, packs, samples (default all, sounds
+        first), six levels down, which reaches a pack's presets (pack / Sounds / Suitcase Piano / preset).
+
+        Live walks its browser on its own main thread, a slice per tick and only while the transport is stopped,
+        into an index kept for the session, so a second search answers at once. This call waits (up to 20 s)
+        until every root is indexed or `limit` matches are found; "not_searched" names the roots it could not
+        reach yet (ask again), "paused" says when Live is playing. refresh=True rebuilds the index after a pack or
+        plug-in is added. Each match gives a path and a uri, both of which live_load takes as item; the uri stays
+        valid when packs are added.
 
         Examples:
-          live_browser_find(name="Serum 2")
+          live_browser_find(name="Basic Organ Bass")
+          live_browser_find(name="Serum 2", roots=["plugins"])
           live_browser_find(contains="tape", roots=["audio_effects", "plugins"])
           live_browser_find(contains="suitcase", roots=["packs"])
-            -> {"path": "app.browser.packs.children.11.children.2.children.0.children.3", "name": "Suitcase Blender.adg"}
-          then live_load("KEYS", "app.browser.packs.children.11.children.2.children.0.children.3")
+            -> {"path": "app.browser.packs.children.11.children.2.children.0.children.3", "name": "Suitcase Blender.adg", "uri": "..."}
+          then live_load("KEYS", "<that uri or path>")
         """
-        return out(call("browser_find", name=name or None, contains=contains or None, roots=roots, limit=limit))
+        return out(run(lambda: live.browser_find(name, contains, roots=roots, limit=limit, refresh=refresh)))
 
     @mcp.tool(annotations=_write("Load a device, plugin or preset", destructive=False, idempotent=False))
     def live_load(ctx: Context, track: str, item: str, scene: str | int | None = None, bar: float | None = None,
@@ -451,7 +525,8 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         Without scene or bar: a device, plugin, preset or sample from Live's browser, at the end of the
         track's chain (Live inserts after the selected device, so the last one is selected first). Found by
         exact name inside Live, searching the first few thousand items a few folders deep, or by any path
-        from live_browser_find. Returns the track's devices after loading.
+        or uri from live_browser_find. Returns the track's devices after loading. The selected track and device
+        are put back afterwards, so Marc's view stays where it was.
 
         With scene (name, or number from 1) or bar: item is the absolute path of an audio file, placed on
         an audio track as a new clip in that empty session slot, or in the arrangement starting at that bar.
