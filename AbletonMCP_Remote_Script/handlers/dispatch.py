@@ -1687,11 +1687,16 @@ _RECENT = collections.deque(maxlen=32)  # (command, started, ended) of the comma
 _NOW = {}                               # the one running now: {"name", "since"}
 
 
+# What Live's undo history holds. Transport, record and arm are not in it: a step around them would be journalled
+# as a tool step that Cmd+Z cannot take back, and live_undo would then name the wrong step.
+_UNDOABLE = ("edit", "structure", "delete", "mixer", "routing")
+
+
 def _wraps_undo(name, p, entry):
     if not entry.get("undo", True) or name in _OWN_UNDO:
         return False
     cats = categories(name, p)
-    return bool(cats) and "undo" not in cats
+    return bool(cats & set(_UNDOABLE)) and "undo" not in cats
 
 
 def _journal(ctrl):
@@ -1888,7 +1893,8 @@ def _live_undo(song, p, ctrl, redo=False):
     if done < n:
         out["short"] = "Live had only %d step%s to %s" % (done, "" if done == 1 else "s", "redo" if redo else "undo")
     if moved:
-        out["tool_steps"] = ["%s at %s%s" % (e["command"], e["at"], " (it failed partway)" if e["failed"] else "")
+        out["tool_steps"] = ["%s at %s%s" % (e["command"], e["at"],
+                                             " (it failed; Live may hold no step for it)" if e["failed"] else "")
                              for e in moved]
         out["note"] = ("Live does not say what it %s. These were the tools' last steps; if Marc changed the set "
                        "after them, his change came first." % ("redid" if redo else "undid"))

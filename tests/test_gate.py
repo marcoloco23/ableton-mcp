@@ -235,6 +235,13 @@ def test_a_write_is_one_undo_step_and_a_read_is_none():
     assert song.steps == ["begin", "end"] and "undo" not in r
 
 
+def test_transport_is_not_wrapped_it_is_not_in_lives_undo():
+    song, ctrl = demo_song(), Ctrl()
+    r = dispatch.run("live_transport", {"play": True}, song, ctrl)
+    assert song.is_playing and not hasattr(song, "steps") and "undo" not in r
+    assert not dispatch._journal(ctrl)["undo"]  # live_undo will not name it
+
+
 def test_the_undo_step_is_closed_when_the_command_fails():
     song = demo_song()
     r = dispatch.run("live_tracks", {"action": "rename", "track": "PAD / STAB"}, song, Ctrl())
