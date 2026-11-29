@@ -1873,9 +1873,25 @@ def _locators(song):
 # the next tick toggle and name, then the next one. Run together, they all toggled at the last playhead.
 # Each entry: (beat, action, name, id). The playhead is Marc's: where it stood when the queue started is put
 # back once the queue is empty (critique J, 29.11.2026: _next_locator moved it and never put it back).
-_LOCATOR_QUEUE = []
-_LOCATOR_HOME = []
-_LOCATOR_IDS = [0]
+# Kept across reload_handlers, as _METERS is: a queued entry's next tick reads them.
+_LOCATOR_QUEUE = globals().get("_LOCATOR_QUEUE", [])
+_LOCATOR_HOME = globals().get("_LOCATOR_HOME", [])
+_LOCATOR_IDS = globals().get("_LOCATOR_IDS", [0])
+
+
+def _locators_abandoned(song, job, beat):
+    """Marc started playback while the queue ran: stop it, leave the playhead his. -> True when so.
+    A queue of 10 takes about 4 s; checked only when it was queued, it toggled locators at a moving playhead and
+    then jumped the playhead back while he played (29.11.2026 review)."""
+    if not song.is_playing:
+        return False
+    left = len(_LOCATOR_QUEUE)
+    del _LOCATOR_QUEUE[:]
+    del _LOCATOR_HOME[:]
+    _LOCATOR_DONE.append({"id": job, "action": "set", "asked_beat": beat,
+                          "error": "playback started: %d locator%s not done" % (left, "" if left == 1 else "s")})
+    del _LOCATOR_DONE[:-40]
+    return True
 
 
 def _next_locator(song, ctrl):
@@ -1885,9 +1901,13 @@ def _next_locator(song, ctrl):
     before and after: a new cue is named wherever Live put it, a locator removed by mistake is put back (before
     the next one in the queue), and the result (target and where it landed) is kept in _LOCATOR_DONE for the
     tool to report. When the queue is empty, the playhead goes back where it was."""
+    if not _LOCATOR_QUEUE:
+        return
     beat, action, name, job = _LOCATOR_QUEUE[0]
     log = getattr(ctrl, "log_message", lambda m: None)
     before = {}
+    if _locators_abandoned(song, job, beat):
+        return
 
     def times():
         return {round(c.time, 4): c for c in song.cue_points}
@@ -1896,9 +1916,12 @@ def _next_locator(song, ctrl):
         result["id"] = job
         _LOCATOR_DONE.append(result)
         del _LOCATOR_DONE[:-40]
-        _LOCATOR_QUEUE.pop(0)
+        if _LOCATOR_QUEUE:
+            _LOCATOR_QUEUE.pop(0)
         if _LOCATOR_QUEUE:
             _next_locator(song, ctrl)
+        elif _LOCATOR_HOME and song.is_playing:  # Marc plays now: the playhead is his
+            del _LOCATOR_HOME[:]
         elif _LOCATOR_HOME:
             try:
                 song.current_song_time = _LOCATOR_HOME.pop()
@@ -1949,6 +1972,8 @@ def _next_locator(song, ctrl):
                 c.name = n
 
     def toggle():
+        if _locators_abandoned(song, job, beat):
+            return
         try:
             before.update({t: c.name for t, c in times().items()})
             log("locator toggle at %s (asked %s)" % (song.current_song_time, beat))
@@ -1962,7 +1987,7 @@ def _next_locator(song, ctrl):
     ctrl.schedule_message(2, toggle)
 
 
-_LOCATOR_DONE = []
+_LOCATOR_DONE = globals().get("_LOCATOR_DONE", [])
 
 
 def _queue_locator(song, ctrl, beat, action, name):
@@ -2556,7 +2581,10 @@ def _find_clip(song, clip):
 # (its listener), at most _METER_HZ times a second of song time. The client starts the job, asks for the
 # status, and gets every sample once the span has played. MCP_Server/meters.py turns them into levels.
 
-_METERS = {"state": "idle"}
+# Kept across reload_handlers: a reload re-ran this line mid-run, the run's ticks then saw a foreign _METERS
+# (mine() false) and returned without finish(): the transport played on, playhead and loop not put back, the
+# master's meter listener left attached (29.11.2026 review).
+_METERS = globals().get("_METERS") or {"state": "idle"}
 _METER_HZ = 30.0
 _MARGIN_S = 10.0  # the job ends itself this long after the span should have played
 _LEAD_BEATS = 1.0  # sampled before the bars too, so a kick on the first beat is seen rising

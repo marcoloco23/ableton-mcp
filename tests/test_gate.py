@@ -216,8 +216,30 @@ def test_hands_off_on_locks_out_writes_and_off_lets_them_in(_safety_file_in_tmp)
         dispatch.gate("live_set", WRITES[0][1], "c1")
     kept = json.loads(_safety_file_in_tmp.read_text())
     assert kept["allow"] == {"delete": True} and kept["deny_commands"] == ["record_arrangement"]
-    dispatch.run("hands_off", {"on": False}, demo_song(), Ctrl())
+    policy.set_read_only(False)  # Marc lifts it (ableton-cli.py hands-off off), not a connection
     assert dispatch.gate("live_set", WRITES[0][1], "c1")[0] == "live_set"
+
+
+def test_no_connection_can_lift_hands_off(_safety_file_in_tmp):
+    """29.11.2026 review: hands_off is a read for the gate, so any connection could lift Marc's hands-off."""
+    dispatch.run("hands_off", {"on": True}, demo_song(), Ctrl())
+    with pytest.raises(policy.Refused, match="lifted by Marc"):
+        dispatch.run("hands_off", {"on": False}, demo_song(), Ctrl())
+    assert json.loads(_safety_file_in_tmp.read_text())["read_only"] is True
+    with pytest.raises(policy.Refused, match="hands-off"):
+        dispatch.gate("live_set", WRITES[0][1], "c1")
+
+
+def test_the_cli_lifts_hands_off_by_writing_the_file(_safety_file_in_tmp, capsys):
+    import importlib.util
+    import os
+    spec = importlib.util.spec_from_file_location("ableton_cli", os.path.join(os.path.dirname(__file__), "..",
+                                                                              "ableton-cli.py"))
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    assert cli.hands_off(True) == 0 and json.loads(_safety_file_in_tmp.read_text())["read_only"] is True
+    assert cli.hands_off(False) == 0 and json.loads(_safety_file_in_tmp.read_text())["read_only"] is False
+    assert "Hands-off is off" in capsys.readouterr().out
 
 
 def test_hands_off_passes_its_own_gate_and_never_overwrites_a_broken_file(_safety_file_in_tmp):
@@ -278,7 +300,7 @@ def test_live_undo_takes_back_steps_and_names_the_tools_last_ones():
     assert r["undone"] == 1 and not pad.mute and r["tool_steps"][0].startswith("live_set at ") and r["can_redo"]
     r = dispatch.run("live_redo", {}, song, ctrl)["result"]
     assert r["redone"] == 1 and pad.mute
-    r = dispatch.run("live_undo", {"n": 3}, song, ctrl)["result"]
+    r = dispatch.run("live_undo", {"n": 3, "marcs": True}, song, ctrl)["result"]
     assert r["undone"] == 1 and "only 1 step" in r["short"]
     with pytest.raises(ValueError, match="1 to 50"):
         dispatch.execute("live_undo", {"n": 0}, song, ctrl)
@@ -398,3 +420,106 @@ def test_back_to_arrangement_is_refused_in_hands_off(_safety_file_in_tmp):
         dispatch.gate("live_handback", {}, "c1")
     assert dispatch.gate("live_focus", {}, "c1")[0] == "live_focus"
     assert dispatch.gate("live_heard", {"bars": "1-4"}, "c1")[0] == "live_heard"
+
+
+# --- 29.11.2026 review: the undo journal follows Live's own history ----------------------------------
+
+def test_live_undo_with_no_tool_step_left_refuses_and_leaves_marcs_step(_safety_file_in_tmp):
+    song, ctrl = demo_song(), Ctrl()
+    pad = song.tracks[3]
+    song.history.append((lambda: setattr(pad, "mute", True), lambda: setattr(pad, "mute", False)))  # Marc's edit
+    r = dispatch.run("live_undo", {}, song, ctrl)
+    assert r["status"] == "error" and "Marc's own" in r["message"] and len(song.history) == 1
+    r = dispatch.run("live_undo", {"marcs": True}, song, ctrl)
+    assert r["status"] == "success" and r["result"]["undone"] == 1 and not song.history
+
+
+def test_live_undo_refuses_when_the_top_tool_step_failed():
+    song, ctrl = demo_song(), Ctrl()
+    dispatch.run("live_tracks", {"action": "rename", "track": "PAD / STAB"}, song, ctrl)  # fails: no step in Live
+    song.history.append((lambda: None, lambda: None))
+    r = dispatch.run("live_undo", {}, song, ctrl)
+    assert r["status"] == "error" and "failed" in r["message"] and song.history
+
+
+def test_live_batch_is_journalled_so_live_undo_names_it():
+    song, ctrl = demo_song(), Ctrl()
+    dispatch.run("live_batch", {"jobs": [{"do": "live_set", "changes": [{"target": "PAD / STAB / mute",
+                                                                          "value": "on"}]}]}, song, ctrl)
+    assert [e["command"] for e in dispatch._journal(ctrl)["undo"]] == ["live_batch"]
+    song.history.append((lambda: None, lambda: None))
+    r = dispatch.run("live_undo", {}, song, ctrl)["result"]
+    assert r["tool_steps"][0].startswith("live_batch at ")
+
+
+@pytest.mark.parametrize("path", ["view.selected_track", "song.view.selected_scene", "view.detail_clip"])
+def test_a_selection_is_not_wrapped_or_journalled_live_keeps_no_undo_for_it(path):
+    song, ctrl = demo_song(), Ctrl()
+    entry = dispatch._get_registry()["lom_set"]
+    assert not dispatch._wraps_undo("lom_set", {"path": path, "value": 1}, entry)
+    assert dispatch._wraps_undo("lom_set", {"path": "tracks.0.name", "value": "X"}, entry)
+
+
+# --- 29.11.2026 review: the lease is kept by the holder's reads ---------------------------------------
+
+def test_the_holders_reads_keep_the_lease_through_a_long_take(monkeypatch):
+    """A 16-bar take at 132 BPM sleeps 31 s and then reads: another connection must not take the lease meanwhile."""
+    ctrl, vol = Ctrl(), WRITES[0][1]
+    now = [policy.time.time()]
+    monkeypatch.setattr(policy.time, "time", lambda: now[0])
+    dispatch.gate("live_set", vol, "c1", ctrl)
+    for _ in range(4):  # 40 s, a read every 10 s
+        now[0] += 10
+        dispatch.gate("lom_get", {"path": "is_playing"}, "c1", ctrl)
+    with pytest.raises(policy.Refused, match="Live is busy"):
+        dispatch.gate("live_set", vol, "c2", ctrl)
+    dispatch.gate("lom_get", {"path": "is_playing"}, "c2", ctrl)  # another's read keeps nothing
+    now[0] += policy.LEASE_IDLE_S + 1
+    dispatch.gate("live_set", vol, "c2", ctrl)
+
+
+# --- 29.11.2026 review: a connection deletes the tracks it made, with deleting off --------------------
+
+def _socket_run(name, p, song, ctrl, client):
+    name, p = dispatch.gate(name, p, client, ctrl)
+    return dispatch.run(name, p, song, ctrl, client)
+
+
+def test_a_connection_deletes_its_own_rec_track_with_no_safety_file():
+    song, ctrl = demo_song(), Ctrl()
+    n = len(song.tracks)
+    assert _socket_run("lom_call", {"path": "create_audio_track", "args": [n]}, song, ctrl, "c1")["status"] == "success"
+    _socket_run("lom_set", {"path": "tracks.%d.name" % n, "value": "REC KICK"}, song, ctrl, "c1")
+    with pytest.raises(policy.Refused, match="deleting is off"):  # not c2's to delete
+        dispatch.gate("lom_call", {"path": "delete_track", "args": [n]}, "c2", ctrl)
+    r = _socket_run("lom_call", {"path": "delete_track", "args": [n]}, song, ctrl, "c1")
+    assert r["status"] == "success" and len(song.tracks) == n and "REC KICK" not in [t.name for t in song.tracks]
+    assert dispatch._owned(ctrl, "c1") == []
+
+
+def test_a_connection_still_cannot_delete_a_track_it_did_not_make():
+    song, ctrl = demo_song(), Ctrl()
+    n = len(song.tracks)
+    _socket_run("lom_call", {"path": "create_audio_track", "args": [n]}, song, ctrl, "c1")
+    r = _socket_run("lom_call", {"path": "delete_track", "args": [0]}, song, ctrl, "c1")  # Marc's
+    assert r["status"] == "error" and "deleting is off" in r["message"] and len(song.tracks) == n + 1
+    dispatch.release("c1", ctrl)  # the claim goes with the connection
+    with pytest.raises(policy.Refused, match="deleting is off"):
+        dispatch.gate("lom_call", {"path": "delete_track", "args": [n]}, "c1", ctrl)
+
+
+def test_record_many_with_no_safety_file_ends_with_no_rec_track():
+    """The integration seam: record_many's own clean-up, through the gate, with deleting off."""
+    song, ctrl = demo_song(), Ctrl()
+    before = [t.name for t in song.tracks]
+    n = len(song.tracks)
+    for k, src in enumerate(("KICK", "PAD")):
+        _socket_run("lom_call", {"path": "create_audio_track", "args": [n + k]}, song, ctrl, "c1")
+        _socket_run("lom_set", {"path": "tracks.%d.name" % (n + k), "value": "REC " + src}, song, ctrl, "c1")
+    for i in (n + 1, n):  # _put_back: from the last one
+        assert _socket_run("lom_call", {"path": "delete_track", "args": [i]}, song, ctrl, "c1")["status"] == "success"
+    assert [t.name for t in song.tracks] == before
+
+
+def test_script_info_says_a_connection_may_delete_what_it_made():
+    assert dispatch.execute("script_info", {}, demo_song(), Ctrl())["owned_deletes"] is True

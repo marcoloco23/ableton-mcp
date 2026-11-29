@@ -21,7 +21,7 @@ from . import handlers
 
 DEFAULT_PORT = 9877
 HOST = "localhost"
-BUILD_ID = "2026-11-29.w0"
+BUILD_ID = "2026-11-29.w1"  # w1: reload_handlers refused while a job runs or another connection holds the lease
 MAX_COMMAND_BYTES = 16 * 1024 * 1024
 
 
@@ -279,6 +279,26 @@ class AbletonMCP(ControlSurface):
         self.show_message("AbletonMCP: Reloaded {0} modules".format(len(reloaded)))
         return {"reloaded": reloaded, "errors": errors}
 
+    def _reload_refusal(self, client_id):
+        """Why a reload must wait, or None. A reload re-runs the handler modules while a meters run or an automate
+        pass still ticks, or while another connection is mid-job with the lease (29.11.2026 review: a reload during
+        a meters run left the transport playing and the playhead moved). A dispatch too broken to say is reloaded:
+        that is what a reload is for."""
+        try:
+            job = handlers.dispatch._running_job()
+            if job:
+                return "Not reloading: %s is running in Live; reload once it ends. Nothing was done." % job
+            lease = handlers.policy.lease_view(self)
+            holder = lease.get("holder")
+            idle_s = handlers.policy.load()["lease_idle_s"]
+            if holder is not None and holder != client_id and lease["idle_s"] <= idle_s:
+                return ("Not reloading: another connection (%s) holds the write lease (%s since %s, last command "
+                        "%.0f s ago). Reload when it is done. Nothing was done." % (
+                            holder, lease["job"], lease["since"], lease["idle_s"]))
+        except Exception:
+            return None
+        return None
+
     def _process_command(self, command, client_id=None):
         """One command -> its response. The gate (safety policy, write lease, the command's real name) comes first
         for everything that reaches Live. Only a reload comes before it: it changes no set, and it must still work
@@ -287,6 +307,9 @@ class AbletonMCP(ControlSurface):
         params = (command.get("params") if isinstance(command, dict) else None) or {}
         try:
             if command_type in ("reload_handlers", "live_reload_handlers"):
+                busy = self._reload_refusal(client_id)
+                if busy:
+                    return {"status": "error", "message": busy}
                 return {"status": "success", "result": self._reload_handlers()}
             command_type, params = handlers.dispatch.gate(command_type, params, client_id, self)
             return handlers.dispatch.run(command_type, params, self._song, self, client_id)

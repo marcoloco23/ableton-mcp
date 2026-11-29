@@ -69,7 +69,7 @@ def registry():
         "get_return_tracks_info": _e(lambda s, p, c: tracks.get_return_tracks_info(s, c)),
         "get_notes_from_clip": _e(lambda s, p, c: midi.get_notes_from_clip(s, T(p), C(p), c)),
         # ---- create_locator: steps on later ticks, waited for on the socket thread ----
-        "create_locator": _e(create_locator, "structure", modifying=False, undo=False),
+        "create_locator": _e(create_locator, ("structure", "playback", "delete"), modifying=False, undo=False),
         # ---- writes, on the main thread ----
         "create_midi_track": _e(lambda s, p, c: tracks.create_midi_track(s, p.get("index", -1), c), "structure"),
         "create_audio_track": _e(lambda s, p, c: tracks.create_audio_track(s, p.get("index", -1), c), "structure"),
@@ -175,7 +175,11 @@ def registry():
 
 def create_locator(song, p, ctrl):
     """A locator at position (beats), named name, in three ticks (Live adds a locator at the playhead, on its next
-    tick); waited for here, on the socket thread, up to 10 s. Moved as it was from __init__.py."""
+    tick); waited for here, on the socket thread, up to 10 s. Moved as it was from __init__.py.
+
+    Refused while Live plays, as live_locators is, and the playhead is put back (29.11.2026 review: it stopped
+    Marc's playback and left the playhead at the locator; it was classed structure only, so allow.playback=false
+    did not hold it, and its set_or_delete_cue can delete a locator nearby)."""
     try:
         import Queue as queue  # Python 2
     except ImportError:
@@ -183,11 +187,14 @@ def create_locator(song, p, ctrl):
     done = queue.Queue()
     position = float(need(p, "position"))
     name = str(p.get("name", ""))
+    home = []
 
     def step1():
         try:
             if song.is_playing:
-                song.stop_playing()
+                return done.put(RuntimeError("Live adds a locator at the playhead: stop playback first. Nothing was "
+                                             "done."))
+            home.append(song.current_song_time)
             song.current_song_time = max(0.0, position)
             ctrl.schedule_message(2, step2)
         except Exception as e:
@@ -201,6 +208,11 @@ def create_locator(song, p, ctrl):
             done.put(e)
 
     def step3():
+        try:
+            if home and not song.is_playing:
+                song.current_song_time = home[0]
+        except Exception as e:
+            ctrl.log_message("Locator: putting the playhead back failed: " + str(e))
         try:
             best = min(song.cue_points, key=lambda cp: abs(cp.time - position)) if len(song.cue_points) else None
             if best is None:

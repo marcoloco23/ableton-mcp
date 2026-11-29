@@ -17,7 +17,7 @@ has a field of the wrong kind, refuses every write until it is fixed: a broken g
 read_only is hands-off: Live is Marc's, reads only.
 
 The lease: one connection writes at a time. The first write takes it; a write from another connection is refused
-while the holder wrote within lease_idle_s seconds, and while a job it started (an automate pass, a meters run) is
+while the holder sent a command (a read too) within lease_idle_s seconds, and while a job it started (an automate pass, a meters run) is
 still running. A connection that closes gives it back.
 
 No Live imports, so it tests without Live.
@@ -186,14 +186,28 @@ def take(ctrl, client_id, name, idle_s, running=None, now=None):
             idle = now - lease["last"]
             if running or idle <= idle_s:
                 raise Refused(
-                    "Refused: Live is busy. Another connection (%s) holds the write lease: %s since %s, last write %.0f s "
+                    "Refused: Live is busy. Another connection (%s) holds the write lease: %s since %s, last command %.0f s "
                     "ago%s. One writer at a time; it frees %s. Nothing was done." % (
                         holder, lease["job"], _clock_text(lease["since"]), idle,
                         "; %s is still running" % running if running else "",
-                        "when that job ends" if running else "after %g s without a write, or when it disconnects" % idle_s))
+                        "when that job ends" if running else "after %g s without a command, or when it disconnects" % idle_s))
         if holder != client_id:
             lease["since"] = now
         lease.update({"holder": client_id, "job": name, "last": now})
+
+
+def touch(ctrl, client_id, now=None):
+    """The holder sent a read: its lease stays held (29.11.2026 review: a real-time take sleeps 31 s for 16 bars
+    at 132 BPM and then only reads, so the lease ran out mid-take, another connection took it, and the recorder's
+    stop, loop and clean-up were refused as "Live is busy" while armed REC tracks recorded on). A read from anyone
+    else changes nothing."""
+    if client_id is None:
+        return
+    now = time.time() if now is None else now
+    with _LOCK:
+        lease = _store(ctrl)
+        if lease.get("holder") == client_id:
+            lease["last"] = now
 
 
 def release(ctrl, client_id, running=None):

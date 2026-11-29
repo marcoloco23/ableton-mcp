@@ -28,6 +28,16 @@ for live_pref in "$HOME/Library/Preferences/Ableton/Live "*; do
 done
 echo "Cleared __pycache__."
 
+# The safety file. Without one, deleting is off, and the recorder's own clean-up (a take's clip, a REC track)
+# is a delete: every take would fail or leave REC tracks in the set (29.11.2026 review). So a first deploy writes
+# one that allows deleting; an existing file is never touched.
+SAFETY="${ABLETON_MCP_SAFETY_CONFIG:-$HOME/.config/ableton-mcp/safety.json}"
+if [ ! -e "$SAFETY" ]; then
+    mkdir -p "$(dirname "$SAFETY")"
+    printf '{\n  "allow": {"delete": true}\n}\n' > "$SAFETY"
+    echo "Wrote $SAFETY (allow.delete true)"
+fi
+
 # Hot-reload via socket
 echo "Sending reload_handlers..."
 python3 "$CLI" reload_handlers

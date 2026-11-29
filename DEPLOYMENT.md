@@ -93,13 +93,19 @@ uv run python3 production/ableton-mcp/ableton-cli.py get_chain_devices --params 
 - **Safety file** `~/.config/ableton-mcp/safety.json` (or `ABLETON_MCP_SAFETY_CONFIG`), read on every command:
   `{"read_only": false, "allow": {"delete": true, ...}, "deny_commands": [], "lease_idle_s": 30}`. Categories:
   delete, playback, record, mixer, routing, structure, edit, undo. **With no file, delete is off**: `live_tracks`
-  / `live_clips` delete, `lom_call ... delete_*` and record_many's clean-up of its REC tracks are refused until
-  `"allow": {"delete": true}` is set. A broken file refuses every write. `hands_off {"on": true}` sets read_only
-  (reads only: Live is Marc's), `{"on": false}` clears it.
+  / `live_clips` delete, `lom_call ... delete_*` and a take's clip clean-up are refused until
+  `"allow": {"delete": true}` is set. `deploy.sh` writes that file when there is none (an existing one is never
+  touched). A connection may always delete the tracks it made itself (`lom_call create_audio_track` /
+  `create_midi_track`) and the clips on them: record_many's REC tracks. A broken file refuses every write.
+  `hands_off {"on": true}` sets read_only (reads only: Live is Marc's); only Marc lifts it, with
+  `./ableton-cli.py hands-off off` (over the socket `{"on": false}` is refused).
 - **One writer at a time.** The first connection that writes holds the lease; another connection's writes are
-  refused ("Live is busy ...") until the holder has not written for `lease_idle_s` seconds, closes, or its
-  automate/meters job ends. Reads always pass.
+  refused ("Live is busy ...") until the holder has sent nothing (a read keeps it too) for `lease_idle_s` seconds,
+  closes, or its automate/meters job ends. Reads always pass. `reload_handlers` is refused while a meters run or an
+  automate pass runs, or while another connection holds the lease.
 - **One Cmd+Z per command**: every write is one undo step; `live_undo {"n": 1}` / `live_redo` undo through Live.
+  They are refused when fewer tool steps are left than asked (the next one would be Marc's own); `marcs: true`
+  does it anyway.
 
 ## Troubleshooting
 
@@ -111,7 +117,7 @@ uv run python3 production/ableton-mcp/ableton-cli.py get_chain_devices --params 
 | "Timeout waiting for response" | Ableton busy or socket dead | Restart both MCP server and Ableton |
 | "... was dropped unrun after N s behind X" | Live's main thread was busy with X | Nothing ran; send it again |
 | "Refused: Live is busy ..." | Another connection holds the write lease | Wait for it, or close that connection |
-| "Refused: ... deleting is off" | No safety file (delete off by default) | Create the safety file with `"allow": {"delete": true}` |
+| "Refused: ... deleting is off" | No safety file (delete off by default) | Run `deploy.sh` (it writes one), or create it with `"allow": {"delete": true}` |
 | Log shows wrong path | App bundle vs user prefs conflict | Deploy to both; app bundle takes priority |
 
 ## Checking Logs

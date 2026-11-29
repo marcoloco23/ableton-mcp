@@ -8,6 +8,8 @@ Usage:
     ableton-cli get_all_tracks_info
     ableton-cli add_notes_to_clip --track_index 0 --clip_index 0 --notes '[{"pitch":60,"start_time":0,"duration":0.5,"velocity":100}]'
 
+    ableton-cli hands-off on|off      (writes the safety file; Live need not run)
+
 Run without args for interactive mode.
 """
 
@@ -81,12 +83,36 @@ def interactive(conn):
         run_command(conn, cmd, params)
 
 
+def hands_off(on):
+    """Hands-off on or off, written straight into the safety file (not over the socket: there only on is taken,
+    29.11.2026, so no connection can lift Marc's hands-off). policy.py has no Live imports; it is loaded by path."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "AbletonMCP_Remote_Script", "handlers", "policy.py")
+    spec = importlib.util.spec_from_file_location("ableton_mcp_policy", path)
+    policy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(policy)
+    try:
+        pol = policy.set_read_only(on)
+    except policy.Refused as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    print(("Hands-off: Live is Marc's, every write is refused, reads work" if pol["read_only"]
+           else "Hands-off is off: writes allowed by the policy") + f" ({pol['path']})")
+    return 0
+
+
 def main():
     if len(sys.argv) < 2:
         conn = connect()
         interactive(conn)
         conn.disconnect()
         return
+
+    if sys.argv[1] == "hands-off":
+        if len(sys.argv) != 3 or sys.argv[2] not in ("on", "off"):
+            print("Usage: ableton-cli hands-off on|off", file=sys.stderr)
+            sys.exit(2)
+        sys.exit(hands_off(sys.argv[2] == "on"))
 
     parser = argparse.ArgumentParser(description="Ableton CLI")
     parser.add_argument("command", help="Command to send (e.g. get_session_info)")

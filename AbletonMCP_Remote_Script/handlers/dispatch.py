@@ -1383,6 +1383,9 @@ def _live_batch(song, p, ctrl):
                                    "them all back" % (k + 1, job["do"], e, k))
     finally:
         song.end_undo_step()
+        # its own step, so execute does not journal it: without this live_undo named the step before it, or none
+        # and took back Marc's (29.11.2026 review)
+        _journal_step(ctrl, "live_batch", None, not results)  # a job before the failed one is in the step
     return {"done": len(results), "results": results}
 
 
@@ -1690,19 +1693,112 @@ def _running_job():
 
 def gate(command_type, params, client_id=None, ctrl=None):
     """Resolve the name, then refuse what the safety policy or the write lease forbids. -> (command, params).
-    On the socket thread, before anything reaches Live."""
+    On the socket thread, before anything reaches Live.
+
+    A read from the lease's holder keeps the lease (29.11.2026 review: a real-time take sleeps, then only reads;
+    the lease ran out under it). A delete of a track this connection made, or of a clip on one, counts as structure
+    here; execute checks on Live's main thread that the track is really one it made (see _owned_target)."""
     name, p = resolve(command_type, params)
     cats = categories(name, p)
+    if "delete" in cats and _owned_target(name, p) is not None and _owned(ctrl, client_id):
+        cats = (cats - {"delete"}) | {"structure"}
     pol = policy.load()
     policy.check(pol, name, cats, asked=command_type)
     if cats:
         policy.take(ctrl, client_id, name, pol["lease_idle_s"], running=_running_job())
+    else:
+        policy.touch(ctrl, client_id)
     return name, p
 
 
 def release(client_id, ctrl=None):
-    """The connection closed: its write lease goes (or when its running job ends)."""
+    """The connection closed: its write lease goes (or when its running job ends), and so does its claim on the
+    tracks it made: a track left behind is Marc's to judge (live_handback names REC tracks)."""
     policy.release(ctrl, client_id, running=_running_job())
+    _owned(ctrl, client_id, forget=True)
+
+
+# --- the tracks a connection made: it may delete them with deleting off (29.11.2026 review) ---------------
+#
+# With no safety file deleting is off, and the recorder's clean-up is a delete: record_many's `lom_call delete_track`
+# of its own REC tracks was refused, and every take left armed REC tracks in Marc's set. A connection that made a
+# track (lom_call create_audio_track / create_midi_track) may delete it, and the clips on it, without allow.delete:
+# that puts the set back as it was, it takes nothing of Marc's. A track another connection made, or one already
+# there, still needs allow.delete.
+
+_CREATES = ("create_audio_track", "create_midi_track")
+
+
+def _owned(ctrl, client_id, forget=False):
+    """The tracks client_id made, as Live objects (a list, kept on the control surface so a reload keeps it)."""
+    if client_id is None or ctrl is None:
+        return []
+    store = getattr(ctrl, "_mcp_owned", None)
+    if store is None:
+        store = {}
+        try:
+            ctrl._mcp_owned = store
+        except Exception:
+            return []
+    if forget:
+        return store.pop(client_id, [])
+    return store.setdefault(client_id, [])
+
+
+def _owned_target(name, p):
+    """How to find the track a lom_call would delete: ("index", i) for delete_track(i), ("path", "tracks.3") for
+    tracks.3.clip_slots.0.delete_clip; None for anything else."""
+    if name != "lom_call":
+        return None
+    path = str(p.get("path", ""))
+    try:
+        steps = lom.parse_path(path)
+    except ValueError:
+        return None
+    args = p.get("args") or []
+    if steps == [("attr", "delete_track")] and len(args) == 1 and isinstance(args[0], int):
+        return ("index", args[0])
+    if (len(steps) >= 4 and steps[0] == ("attr", "tracks") and steps[1][0] in ("index", "key")
+            and steps[2] == ("attr", "clip_slots") and steps[-1] == ("attr", "delete_clip")):
+        return ("path", path.split(".clip_slots", 1)[0])
+    return None
+
+
+def _target_track(song, ctrl, how):
+    kind, where = how
+    if kind == "index":
+        ts = list(song.tracks)
+        return ts[where] if 0 <= where < len(ts) else None
+    return lom.resolve(song, ctrl, where)
+
+
+def _is_owned(track, owned):
+    return track is not None and any(track == t for t in owned)  # Live hands out a new wrapper each read: ==, not is
+
+
+def _check_owned(name, p, song, ctrl, client_id):
+    """On the main thread, before a delete the gate let through as this connection's own: the track must be one it
+    made, or the policy must allow deleting. -> the track it made (to forget once deleted), or None."""
+    how = _owned_target(name, p)
+    if how is None:
+        return None
+    owned = _owned(ctrl, client_id)
+    track = _target_track(song, ctrl, how) if owned else None
+    if _is_owned(track, owned):
+        return track if how[0] == "index" else None
+    policy.check(policy.load(), name, categories(name, p))
+    return None
+
+
+def _note_created(name, p, song, ctrl, client_id):
+    """After a lom_call create_audio_track / create_midi_track on the song: remember the new track as client_id's."""
+    if name != "lom_call" or client_id is None or str(p.get("path", "")) not in _CREATES:
+        return
+    args = p.get("args") or []
+    ts = list(song.tracks)
+    at = args[0] if args and isinstance(args[0], int) and 0 <= args[0] < len(ts) else len(ts) - 1
+    if ts:
+        _owned(ctrl, client_id).append(ts[at])
 
 
 # --- running a command: the main thread, its deadline, its undo step -------------------------------
@@ -1720,8 +1816,21 @@ _NOW = {}                               # the one running now: {"name", "since"}
 _UNDOABLE = ("edit", "structure", "delete", "mixer", "routing")
 
 
+def _view_only(name, p):
+    """lom_set on the view or a selection (view.selected_track, selected_scene...): Live keeps no undo step for it,
+    so a step around it would be journalled, and live_undo would take back Marc's own step under its name
+    (29.11.2026 review)."""
+    if name != "lom_set":
+        return False
+    try:
+        attrs = [a for kind, a in lom.parse_path(str(p.get("path", ""))) if kind == "attr"]
+    except ValueError:
+        return False
+    return "view" in attrs or any(a.startswith("selected_") for a in attrs)
+
+
 def _wraps_undo(name, p, entry):
-    if not entry.get("undo", True) or name in _OWN_UNDO:
+    if not entry.get("undo", True) or name in _OWN_UNDO or _view_only(name, p):
         return False
     cats = categories(name, p)
     return bool(cats & set(_UNDOABLE)) and "undo" not in cats
@@ -1753,23 +1862,38 @@ def execute(command_type, params, song, ctrl, client_id=None, gated=False):
     entry = reg[command_type]
     if not gated:
         policy.check(policy.load(), command_type, categories(command_type, params or {}))
+    mine = _check_owned(command_type, params or {}, song, ctrl, client_id) if gated else None
     if entry.get("modifying", False):  # on the main thread, where a timer may start
         pump.install(ctrl)
     begin, end = getattr(song, "begin_undo_step", None), getattr(song, "end_undo_step", None)
     if begin is None or end is None or not _wraps_undo(command_type, params or {}, entry):
-        return entry["handler"](song, params, ctrl)
+        result = entry["handler"](song, params, ctrl)
+        _after(command_type, params or {}, song, ctrl, client_id, mine)
+        return result
     begin()
     failed = True
     try:
         result = entry["handler"](song, params, ctrl)
         failed = False
+        _after(command_type, params or {}, song, ctrl, client_id, mine)
         return result
     finally:
         end()
-        j = _journal(ctrl)
-        j["undo"].append({"command": command_type, "client": client_id, "at": time.strftime("%H:%M:%S"),
-                          "failed": failed})
-        j["redo"].clear()  # as in Live: a new step drops what could be redone
+        _journal_step(ctrl, command_type, client_id, failed)
+
+
+def _after(name, p, song, ctrl, client_id, deleted):
+    """What a done command changes about the tracks client_id made."""
+    if deleted is not None:
+        owned = _owned(ctrl, client_id)
+        owned[:] = [t for t in owned if not t == deleted]
+    _note_created(name, p, song, ctrl, client_id)
+
+
+def _journal_step(ctrl, command, client_id, failed):
+    j = _journal(ctrl)
+    j["undo"].append({"command": command, "client": client_id, "at": time.strftime("%H:%M:%S"), "failed": failed})
+    j["redo"].clear()  # as in Live: a new step drops what could be redone
 
 
 def _behind(queued):
@@ -1891,15 +2015,23 @@ def _script_info(song, p, ctrl):
         "policy": dict((k, pol[k]) for k in ("path", "exists", "error", "read_only", "allow", "deny_commands",
                                              "lease_idle_s")),
         "lease": policy.lease_view(ctrl),
+        # a connection may delete the tracks it made (and their clips) with deleting off: record_many needs no
+        # allow.delete for its REC tracks (29.11.2026 review)
+        "owned_deletes": True,
     }
 
 
 def _hands_off(song, p, ctrl):
     """on: true -> Live is Marc's: every write refused, reads still work (read_only in the safety file). So the
-    assistant can lock itself out while Marc plays or exports. on: false switches it back."""
+    assistant can lock itself out while Marc plays or exports. Lifting it is Marc's: over the socket on: false is
+    refused (29.11.2026 review: hands_off is a read for the gate, so any connection, a subagent's raw send_command
+    too, could lift Marc's hands-off through every lease). `ableton-cli.py hands-off off` writes the file directly."""
     if p.get("on") is None:
-        raise ValueError("hands_off needs on: true (Live is Marc's, reads only) or false")
-    pol = policy.set_read_only(lom.to_bool(p["on"], "on"))
+        raise ValueError("hands_off needs on: true (Live is Marc's, reads only)")
+    if not lom.to_bool(p["on"], "on"):
+        raise policy.Refused("Refused: hands-off is lifted by Marc, not over the socket: `ableton-cli.py hands-off "
+                             "off` (it writes %s). Nothing was done." % policy.config_path())
+    pol = policy.set_read_only(True)
     return {"hands_off": pol["read_only"], "path": pol["path"],
             "now": "every write is refused, reads work" if pol["read_only"] else "writes allowed by the policy"}
 
@@ -1911,12 +2043,26 @@ def _live_undo(song, p, ctrl, redo=False):
     n = int(p.get("n", 1))
     if not 1 <= n <= 50:
         raise ValueError("n is 1 to 50 steps, not %d" % n)
+    j = _journal(ctrl)
+    src = j["redo"] if redo else j["undo"]
+    ours = 0
+    for e in reversed(src):  # the tool steps on top, up to the first failed one (Live may hold no step for it)
+        if e["failed"]:
+            break
+        ours += 1
+    if n > ours and not lom.to_bool(p.get("marcs", False), "marcs"):
+        # 29.11.2026 review: with the journal empty, undo took back Marc's own edit and only said so after
+        why = ("the top tool step (%s at %s) failed, so Live may hold no step for it" % (src[-1]["command"],
+                                                                                      src[-1]["at"])
+               if src and src[-1]["failed"] else "%d tool step%s left" % (ours, "" if ours == 1 else "s"))
+        raise policy.Refused("Refused: %s %d asked, %s; the next %s would take back Marc's own. marcs=true does it "
+                             "anyway. Nothing was done." % ("redo" if redo else "undo", n, why,
+                                                            "redo" if redo else "undo"))
     can = "can_redo" if redo else "can_undo"
     done = 0
     while done < n and bool(getattr(song, can, False)):
         (song.redo if redo else song.undo)()
         done += 1
-    j = _journal(ctrl)
     src, dst = (j["redo"], j["undo"]) if redo else (j["undo"], j["redo"])
     moved = []
     for _ in range(done):
@@ -1949,7 +2095,9 @@ def _live_undo(song, p, ctrl, redo=False):
 # tick; nothing is saved, nothing is reopened, and Cmd+Z takes it back.
 # ---------------------------------------------------------------------------
 
-_AUTOMATE = {"state": "idle"}
+# Kept across reload_handlers: a reload re-ran this line mid-pass, the pass's ticks found a foreign dict, and
+# _running_job() said nothing ran, so the lease stopped protecting a pass still recording (29.11.2026 review).
+_AUTOMATE = globals().get("_AUTOMATE") or {"state": "idle"}
 _TICK_BEATS = 0.125  # curve resolution of the precomputed values
 # A value moves only on a tick: about 10 a second, each 9 or 10 audio buffers (0.2112 or 0.2347 beats at 132 BPM,
 # 96 or 107 ms, between the points of every lane recorded into Serenity, 23.11.2026), and Live records it at the
