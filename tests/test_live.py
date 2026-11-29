@@ -502,21 +502,13 @@ def test_browser_find_opens_packs_and_live_load_takes_the_path(song):
     assert [(m["path"], m["name"]) for m in r["matches"]] == [
         ("app.browser.packs.children.1.children.0.children.0", "Suitcase Piano"),
         ("app.browser.packs.children.1.children.0.children.0.children.0", "Suitcase Blender.adg")]
-    assert r["searched"] == 8 and r["seconds"] >= 0 and "stopped" not in r
+    assert r["searched"] == 8 and r["complete"] is True and "not_searched" not in r
     wurly = live.browser_find(song, {"name": "Wurly Smokey.adg", "roots": ["packs"]}, ctrl)["matches"][0]
     song.view = SimpleNamespace(selected_track=None)
     assert live.load(song, {"track": "PAD / STAB", "item": wurly["path"]}, ctrl)["loaded"] == "Wurly Smokey.adg"
     assert loaded == ["Wurly Smokey.adg"]
-    with pytest.raises(ValueError, match="no browser root 'pack'; roots: plugins"):
+    with pytest.raises(ValueError, match="no browser root 'pack'; roots: sounds, drums"):
         live.browser_find(song, {"contains": "x", "roots": ["pack"]}, ctrl)
-
-
-def test_browser_find_stops_on_time_and_says_so(song, monkeypatch):
-    from types import SimpleNamespace
-    browser = packs_browser()
-    monkeypatch.setattr(live, "FIND_SECONDS", -1.0)
-    r = live.browser_find(song, {"contains": "wurly"}, SimpleNamespace(application=lambda: SimpleNamespace(browser=browser)))
-    assert r["matches"] == [] and r["searched"] == 1 and r["stopped"].startswith("after -1 s")
 
 
 # --- live_scenes duplicate -------------------------------------------------------------------

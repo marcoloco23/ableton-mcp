@@ -459,3 +459,122 @@ def test_load_puts_marcs_selection_back(song):
     r = live.load(song, {"track": "SERUM BASS", "item": "Utility"}, ctrl)
     assert r["devices"][-1] == "Utility" and "selection" not in r
     assert song.view.selected_track is song.tracks[0] and song.view.selected_device is mine
+
+
+# --- W1.9 the browser index on Live's main thread ------------------------------------------------
+
+class Item:
+    def __init__(self, name, children=(), loadable=True, uri=None):
+        self.name, self.children, self.is_loadable, self.is_folder = name, list(children), loadable, bool(children)
+        self.uri = uri or "query:%s" % name.replace(" ", "%20")
+
+
+class Ticks(Ctrl):
+    """Live's tick: a scheduled step waits until run() is called, as on the main thread."""
+
+    def __init__(self, browser):
+        self.queue, self.browser, self.loaded = [], browser, []
+
+    def application(self):
+        import types
+        return types.SimpleNamespace(browser=self.browser)
+
+    def schedule_message(self, ticks, fn):
+        self.queue.append(fn)
+
+    def run(self, n=1):
+        for _ in range(n):
+            if self.queue:
+                self.queue.pop(0)()
+
+
+def big_browser():
+    import types
+    sounds = Item("Sounds", [Item("Bass", [Item("Basic Organ Bass.adv"), Item("Deep Sub.adv")], loadable=False),
+                             Item("Keys", [Item("Organ Keys.adv")], loadable=False)], loadable=False)
+    samples = Item("Samples", [Item("smp %d.wav" % k) for k in range(40)], loadable=False)
+    return types.SimpleNamespace(sounds=sounds, samples=samples, audio_effects=Item("Audio Effects", [Item("EQ Eight")]),
+                                 load_item=None)
+
+
+def test_basic_organ_bass_is_found_in_sounds_by_its_name(song):
+    ctrl = Ctrl()
+    ctrl.application = lambda: __import__("types").SimpleNamespace(browser=big_browser())
+    r = live.browser_find(song, {"name": "basic organ bass"}, ctrl)
+    assert r["matches"] == [{"path": "app.browser.sounds.children.0.children.0", "name": "Basic Organ Bass.adv",
+                             "loadable": True, "root": "sounds", "uri": "query:Basic%20Organ%20Bass.adv"}]
+    assert r["complete"] is True
+
+
+def test_the_index_builds_a_slice_per_tick_and_says_what_it_has_not_searched(song, monkeypatch):
+    monkeypatch.setattr(live, "INDEX_SLICE_ITEMS", 5)
+    ctrl = Ticks(big_browser())
+    r = live.browser_find(song, {"contains": "smp", "limit": 100}, ctrl)
+    assert r["complete"] is False and r["not_searched"] == ["sounds", "audio_effects", "samples"] and r["searched"] == 5
+    assert len(ctrl.queue) == 1  # one slice ran now; the next waits for Live's tick
+    live.browser_find(song, {"contains": "smp"}, ctrl)
+    assert len(ctrl.queue) == 1  # a second ask does not start a second build
+    ctrl.run(20)
+    r = live.browser_find(song, {"contains": "smp", "limit": 100}, ctrl)
+    assert r["complete"] is True and len(r["matches"]) == 40 and ctrl.queue == []
+
+
+def test_the_index_waits_while_live_plays(song, monkeypatch):
+    monkeypatch.setattr(live, "INDEX_SLICE_ITEMS", 2)
+    ctrl = Ticks(big_browser())
+    live.browser_find(song, {"contains": "organ"}, ctrl)
+    song.is_playing = True
+    ctrl.run(5)
+    r = live.browser_find(song, {"contains": "organ"}, ctrl)
+    assert r["searched"] == 2 and r["paused"].startswith("Live is playing")
+    song.is_playing = False
+    ctrl.run(40)
+    assert live.browser_find(song, {"contains": "organ"}, ctrl)["complete"] is True
+
+
+def test_a_stalled_build_is_started_again(song, monkeypatch):
+    monkeypatch.setattr(live, "INDEX_SLICE_ITEMS", 2)
+    clock = [100.0]
+    monkeypatch.setattr(live, "_clock", lambda: clock[0])
+    ctrl = Ticks(big_browser())
+    live.browser_find(song, {"contains": "organ"}, ctrl)
+    ctrl.queue.clear()  # Live dropped the tick
+    clock[0] += live.INDEX_STALL_S + 1
+    live.browser_find(song, {"contains": "organ"}, ctrl)
+    assert len(ctrl.queue) == 1
+
+
+def test_live_load_takes_a_uri_from_the_index(song):
+    loaded = []
+    browser = big_browser()
+    browser.load_item = lambda it: loaded.append(it.name)
+    ctrl = Ctrl()
+    ctrl.application = lambda: __import__("types").SimpleNamespace(browser=browser)
+    with pytest.raises(LookupError, match="no indexed browser item with uri 'query:Deep%20Sub.adv'"):
+        live.load(song, {"track": "BASS MID", "item": "query:Deep%20Sub.adv"}, ctrl)
+    live.browser_find(song, {"contains": "sub"}, ctrl)
+    assert live.load(song, {"track": "BASS MID", "item": "query:Deep%20Sub.adv"}, ctrl)["loaded"] == "Deep Sub.adv"
+    assert live.load(song, {"track": "BASS MID", "item": "Basic Organ Bass"}, ctrl)["loaded"] == "Basic Organ Bass.adv"
+
+
+def test_browser_find_runs_on_the_main_thread_and_so_do_routing_reads():
+    from handlers import dispatch
+    for name in ("browser_find", "get_track_routing", "get_input_routing", "get_project_overview"):
+        assert dispatch.is_modifying(name), name
+    assert dispatch.timeout("get_project_overview") == 60.0
+
+
+def test_live_browser_find_asks_again_until_the_roots_are_searched(song, monkeypatch):
+    import time
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    monkeypatch.setattr(live, "INDEX_SLICE_ITEMS", 5)
+    ctrl = Ticks(big_browser())
+    call, conn = tools_on(song, ctrl)
+    orig = conn.send_command
+
+    def send(name, params=None, timeout=None):  # a tick of Live between two asks
+        ctrl.run(2)
+        return orig(name, params, timeout)
+    conn.send_command = send
+    r = call("live_browser_find", contains="smp", limit=50)
+    assert r["complete"] is True and len(r["matches"]) == 40 and len(conn.sent) > 1

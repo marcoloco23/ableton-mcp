@@ -1093,7 +1093,7 @@ def _get_registry():
         },
         "get_track_routing": {
             "handler": lambda song, p, ctrl: _get_track_routing(song, p, ctrl),
-            "modifying": False,
+            "modifying": True,  # reads Live: the main thread (W1.9)
         },
         "set_track_routing": {
             "handler": lambda song, p, ctrl: _set_track_routing(song, p, ctrl),
@@ -1101,7 +1101,7 @@ def _get_registry():
         },
         "get_input_routing": {
             "handler": lambda song, p, ctrl: _get_input_routing(song, p, ctrl),
-            "modifying": False,
+            "modifying": True,  # reads Live: the main thread (W1.9)
         },
         "set_input_routing": {
             "handler": lambda song, p, ctrl: _set_input_routing(song, p, ctrl),
@@ -1133,7 +1133,7 @@ def _get_registry():
         },
         "get_project_overview": {
             "handler": lambda song, p, ctrl: _get_project_overview(song, p, ctrl),
-            "modifying": False,
+            "modifying": True,  # reads Live: the main thread (W1.9)
         },
         "build_arrangement": {
             "handler": lambda song, p, ctrl: _build_arrangement(song, p, ctrl),
@@ -1257,7 +1257,7 @@ def _get_registry():
         },
         "browser_find": {
             "handler": live.browser_find,
-            "modifying": False,
+            "modifying": True,  # Live's browser only on the main thread (W1.9); the walk is time-sliced there
         },
         "automate": {
             "handler": lambda song, p, ctrl: _automate(song, p, ctrl),
@@ -1403,7 +1403,7 @@ def _simpler_region(song, p, ctrl):
 
 
 # Jobs that can outlast the usual 10 s on Live's main thread (a big set, a browser scan, many clips).
-_LONG = ("lom_batch", "live_batch", "live_overview", "live_audit", "live_track", "live_notes_read", "live_notes_write", "live_clips", "live_load")
+_LONG = ("lom_batch", "live_batch", "get_project_overview", "live_overview", "live_audit", "live_track", "live_notes_read", "live_notes_write", "live_clips", "live_load")
 
 
 def timeout(command_type):

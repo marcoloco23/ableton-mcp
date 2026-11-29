@@ -472,22 +472,37 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
 
     @mcp.tool(annotations=_read("Search Live's browser"))
     def live_browser_find(ctx: Context, name: str = "", contains: str = "", roots: list[str] | None = None,
-                          limit: int = 10) -> str:
-        """Search Live's browser inside Live: by exact name, or by a case-insensitive part of a name.
-        roots: plugins, audio_effects, instruments, midi_effects, user_folders, packs (default all six),
-        searched breadth-first six levels down, which reaches a pack's presets (pack / Sounds / Suitcase
-        Piano / preset). Each match gives a path that live_load takes as item. Stops at `limit` matches
-        or after 4 s, and says how many items it searched and how long it took; naming fewer roots
-        finds deeper things sooner.
+                          limit: int = 10, refresh: bool = False) -> str:
+        """Search Live's browser inside Live: by name (ignoring case and a preset's extension, so "Basic Organ
+        Bass" finds "Basic Organ Bass.adv"), or by a case-insensitive part of a name. roots: sounds, drums,
+        instruments, audio_effects, midi_effects, plugins, user_folders, packs, samples (default all, sounds
+        first), six levels down, which reaches a pack's presets (pack / Sounds / Suitcase Piano / preset).
+
+        Live walks its browser on its own main thread, a slice per tick and only while the transport is stopped,
+        into an index kept for the session, so a second search answers at once. This call waits (up to 20 s)
+        until every root is indexed or `limit` matches are found; "not_searched" names the roots it could not
+        reach yet (ask again), "paused" says when Live is playing. refresh=True rebuilds the index after a pack or
+        plug-in is added. Each match gives a path and a uri, both of which live_load takes as item; the uri stays
+        valid when packs are added.
 
         Examples:
-          live_browser_find(name="Serum 2")
+          live_browser_find(name="Basic Organ Bass")
+          live_browser_find(name="Serum 2", roots=["plugins"])
           live_browser_find(contains="tape", roots=["audio_effects", "plugins"])
           live_browser_find(contains="suitcase", roots=["packs"])
-            -> {"path": "app.browser.packs.children.11.children.2.children.0.children.3", "name": "Suitcase Blender.adg"}
-          then live_load("KEYS", "app.browser.packs.children.11.children.2.children.0.children.3")
+            -> {"path": "app.browser.packs.children.11.children.2.children.0.children.3", "name": "Suitcase Blender.adg", "uri": "..."}
+          then live_load("KEYS", "<that uri or path>")
         """
-        return out(call("browser_find", name=name or None, contains=contains or None, roots=roots, limit=limit))
+        body = dict(name=name or None, contains=contains or None, roots=roots, limit=limit)
+        result = call("browser_find", refresh=refresh or None, **body)
+        deadline = time.time() + 20.0
+        while not result.get("complete") and len(result.get("matches", [])) < limit and time.time() < deadline:
+            time.sleep(0.25)
+            result = call("browser_find", **body)
+        if not result.get("complete") and len(result.get("matches", [])) < limit:
+            result["stopped"] = ("after 20 s the index had not reached %s; ask again to search them as it grows"
+                                 % ", ".join(result.get("not_searched") or []))
+        return out(result)
 
     @mcp.tool(annotations=_write("Load a device, plugin or preset", destructive=False, idempotent=False))
     def live_load(ctx: Context, track: str, item: str, scene: str | int | None = None, bar: float | None = None,

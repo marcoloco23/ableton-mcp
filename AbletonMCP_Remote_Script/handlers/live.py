@@ -1714,8 +1714,15 @@ def _set_locators(song, rows, ctrl):
 
 LOAD_ROOTS = ("audio_effects", "instruments", "midi_effects", "plugins", "drums", "user_folders", "packs")
 LOAD_DEPTH, LOAD_ITEMS = 4, 5000  # devices and plugins sit 2-3 deep; this keeps the scan to a second or two
-FIND_ROOTS = ("plugins", "audio_effects", "instruments", "midi_effects", "user_folders", "packs")
-FIND_DEPTH, FIND_SECONDS = 6, 4.0  # a pack's presets sit 4 deep (pack, Sounds, Suitcase Piano, preset)
+# sounds holds Live's instrument presets ("Basic Organ Bass", START_NEXT_TRACK step 2, was never found without it);
+# browser.py already reads sounds, drums and samples, FIND_ROOTS just left them out (critique K)
+FIND_ROOTS = ("sounds", "drums", "instruments", "audio_effects", "midi_effects", "plugins", "user_folders", "packs",
+              "samples")
+FIND_DEPTH = 6        # a pack's presets sit 4 deep (pack, Sounds, Suitcase Piano, preset)
+INDEX_SLICE_S = 0.03  # browser items walked per tick of Live's main thread, at most this long ...
+INDEX_SLICE_ITEMS = 3000  # ... and at most this many
+INDEX_STALL_S = 2.0   # a build whose next tick has not come this long after the last is started again
+PRESET = re.compile(r"\.(adv|adg|agr|amxd|alc|als|fxp|fxb|aupreset|vstpreset|wav|aif|aiff|flac|mp3)$", re.I)
 
 
 def _walk(browser, roots, depth):
@@ -1735,38 +1742,144 @@ def _walk(browser, roots, depth):
             queue.extend(("%s.children.%d" % (path, i), ch, d + 1) for i, ch in enumerate(it.children))
 
 
-def browser_find(song, p, ctrl):
-    """Browser items by exact name or by a case-insensitive part of one, breadth-first under roots,
-    FIND_DEPTH levels down, packs included. Stops at `limit` matches or after FIND_SECONDS, and says
-    how many items it looked at and how long it took."""
+# --- the browser index (W1.9) -------------------------------------------------------------------
+#
+# browser_find walked Live's browser from the socket thread for up to 4 s (dispatch registered it as not
+# modifying): Live's objects touched off the main thread, and a search cut short at 4 s. Now the walk runs on
+# Live's main thread, a slice per tick (INDEX_SLICE_S), only while the transport is stopped, into an index kept for
+# the session: (path, name, loadable, uri, item) per item. A handler cannot hold its reply across ticks (critique
+# K), so each browser_find answers at once from what is indexed so far, says which roots are not yet searched,
+# and the tool asks again until they are. The uri stays valid when a pack is added; the path does not.
+
+_INDEX = {}
+
+
+def _index_reset():
+    _INDEX.clear()
+    _INDEX.update({"rows": collections.OrderedDict(), "done": [], "failed": {}, "queue": [], "walk": None,
+                   "building": None, "ticking": False, "paused": False, "last_tick": 0.0, "began": _clock()})
+
+
+def _index_want(song, ctrl, roots):
+    """Queue the roots not yet indexed and keep the build going: one slice now (this runs on the main thread)."""
+    if not _INDEX:
+        _index_reset()
+    for r in roots:
+        if r not in _INDEX["done"] and r not in _INDEX["queue"] and r != _INDEX["building"] and r not in _INDEX["failed"]:
+            _INDEX["queue"].append(r)
+    stalled = _INDEX["ticking"] and _clock() - _INDEX["last_tick"] > INDEX_STALL_S
+    if (_INDEX["queue"] or _INDEX["walk"] is not None) and (not _INDEX["ticking"] or stalled):
+        _INDEX["ticking"] = True
+        _index_tick(song, ctrl)
+
+
+def _index_tick(song, ctrl):
+    """One slice of the build; schedules the next until every queued root is indexed."""
+    ix = _INDEX
+    if not ix.get("ticking"):
+        return
+    ix["last_tick"] = _clock()
+    if song.is_playing:  # never compete with Marc's playback for the main thread
+        ix["paused"] = True
+        return ctrl.schedule_message(5, lambda: _index_tick(song, ctrl))
+    ix["paused"], began, n = False, _clock(), 0
     browser = ctrl.application().browser
-    roots = p.get("roots") or FIND_ROOTS
-    unknown = [r for r in p.get("roots") or () if getattr(browser, r, None) is None]
+    while n < INDEX_SLICE_ITEMS and _clock() - began < INDEX_SLICE_S:
+        if ix["walk"] is None:
+            if not ix["queue"]:
+                ix["ticking"] = False
+                return
+            root = ix["queue"].pop(0)
+            ix["building"], ix["rows"][root] = root, []
+            ix["walk"] = _walk(browser, [root], FIND_DEPTH)
+        root = ix["building"]
+        try:
+            path, it = next(ix["walk"])
+        except StopIteration:
+            ix["done"].append(root)
+            ix["walk"] = ix["building"] = None
+            continue
+        except Exception as e:  # Live refused a node: this root is reported as not searched, the rest go on
+            ix["failed"][root] = str(e)
+            ix["walk"] = ix["building"] = None
+            continue
+        name = str(it.name)
+        ix["rows"][root].append((path, name, PRESET.sub("", name).lower(), bool(it.is_loadable),
+                                 str(getattr(it, "uri", "") or ""), it))
+        n += 1
+    ctrl.schedule_message(1, lambda: _index_tick(song, ctrl))
+
+
+def _hit(row, want, part):
+    return (want and row[2] == want) or (part and part in row[1].lower())
+
+
+def browser_find(song, p, ctrl):
+    """Browser items by name (ignoring case and a preset's extension: "Basic Organ Bass" finds
+    "Basic Organ Bass.adv") or by a case-insensitive part of one, under roots (default FIND_ROOTS, sounds first),
+    FIND_DEPTH levels down, packs included, from the session's index. Answers at once: complete says whether
+    every root asked for is indexed; not_searched names those that are not (yet). refresh=true rebuilds the index
+    (after a pack or plug-in is added)."""
+    browser = ctrl.application().browser
+    roots = list(p.get("roots") or FIND_ROOTS)
+    unknown = [r for r in p.get("roots") or () if r not in FIND_ROOTS or getattr(browser, r, None) is None]
     if unknown:
         raise ValueError("no browser root %s; roots: %s" % (", ".join("'%s'" % r for r in unknown), ", ".join(FIND_ROOTS)))
-    want, part = p.get("name"), (p.get("contains") or "").lower()
+    want, part = PRESET.sub("", (p.get("name") or "").strip()).lower(), (p.get("contains") or "").lower()
     if not (want or part):
-        raise ValueError("browser_find needs name (exact) or contains (part of a name)")
-    limit, found, seen, began = int(p.get("limit", 10)), [], 0, time.time()
-    for path, it in _walk(browser, roots, int(p.get("depth", FIND_DEPTH))):
-        seen += 1
-        n = str(it.name)
-        if (want and n == want) or (part and part in n.lower()):
-            found.append({"path": path, "name": n, "loadable": bool(it.is_loadable)})
-            if len(found) >= limit:
-                break
-        if time.time() - began > FIND_SECONDS:
-            return {"matches": found, "searched": seen, "seconds": round(time.time() - began, 2),
-                    "stopped": "after %g s; name fewer roots to search the rest" % FIND_SECONDS}
-    return {"matches": found, "searched": seen, "seconds": round(time.time() - began, 2)}
+        raise ValueError("browser_find needs name or contains (part of a name)")
+    if p.get("refresh") or not _INDEX:
+        _index_reset()
+    present = [r for r in roots if getattr(browser, r, None) is not None]
+    _index_want(song, ctrl, present)
+    limit, found, searched = int(p.get("limit", 10)), [], 0
+    for r in present:
+        rows = _INDEX["rows"].get(r, [])
+        searched += len(rows)
+        for row in rows:
+            if _hit(row, want, part):
+                found.append(dict({"path": row[0], "name": row[1], "loadable": row[3], "root": r},
+                                  **({"uri": row[4]} if row[4] else {})))
+                if len(found) >= limit:
+                    break
+        if len(found) >= limit:
+            break
+    not_searched = [r for r in present if r not in _INDEX["done"]]
+    out = {"matches": found, "searched": searched, "complete": not not_searched}
+    if not_searched:
+        out["not_searched"] = not_searched
+        out["indexing"] = _INDEX["building"]
+    if _INDEX["failed"]:
+        out["failed"] = dict((r, e) for r, e in _INDEX["failed"].items() if r in present)
+    if _INDEX["paused"] and not_searched:
+        out["paused"] = "Live is playing: the index grows only while the transport is stopped"
+    return out
+
+
+def _indexed(want=None, uri=None):
+    """A loadable item from the index by its name (as browser_find matches it) or its uri, or None."""
+    for rows in _INDEX.get("rows", {}).values():
+        for row in rows:
+            if row[3] and ((uri and row[4] == uri) or (want and row[2] == want)):
+                return row[5]
+    return None
 
 
 def _browser_item(ctrl, item):
-    """A browser item by exact name, searched breadth-first inside Live (bounded), or by the path
-    live_browser_find gave."""
+    """A browser item by exact name, searched breadth-first inside Live (bounded), by the path
+    live_browser_find gave, or by its uri (from the index browser_find built)."""
     if item.startswith("app.browser"):
         return lom.resolve(None, ctrl, item)
+    if re.match(r"^[a-z][a-z0-9_-]*:", item) and not os.path.isabs(item):
+        it = _indexed(uri=item)
+        if it is None:
+            raise LookupError("no indexed browser item with uri '%s'; live_browser_find indexes the browser (refresh "
+                              "after adding a pack)" % item)
+        return it
     want, seen, near = lom._norm(item).lower(), 0, []
+    it = _indexed(want=PRESET.sub("", want))
+    if it is not None:
+        return it
     for _, it in _walk(ctrl.application().browser, LOAD_ROOTS, LOAD_DEPTH):
         if seen >= LOAD_ITEMS:
             break
