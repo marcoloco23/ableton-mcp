@@ -653,8 +653,8 @@ def _heard_warnings(song, sound):
 
 def _heard_line(song, sound):
     """The overview's one line: what reaches the master in the bar at the playhead."""
-    s, _ = _now(song)
-    h = sound.listen(*_now(song))
+    s, e = _now(song)
+    h = sound.listen(s, e)
     n = len(h["heard"])
     text = "bar %d (the playhead): %d track%s reach%s the master" % (
         round(lom.bar_of(song, s)), n, "" if n == 1 else "s", "es" if n == 1 else "")

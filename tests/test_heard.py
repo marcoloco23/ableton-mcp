@@ -2,7 +2,6 @@
 "In the set" is not "heard": the CLAP stayed muted through four A/B rounds, the Stank Face demo went up with the stab
 and the vocal muted, and on 29.11.2026 an arrangement was built with the vocals muted (roadmap W1.6, critique H)."""
 import asyncio
-import json
 
 import pytest
 
