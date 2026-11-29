@@ -297,3 +297,122 @@ def test_overview_head_shows_the_song_scale(song):
     assert "scale" not in run(live.overview, song)
     song_settings(song).root_note, song.scale_name = 5, "Minor"
     assert run(live.overview, song)["scale"] == "F Minor"
+
+
+# --- W1.11 clip ergonomics ---------------------------------------------------------------------
+
+from fake_live import AudioClip  # noqa: E402
+
+
+def test_an_empty_delete_can_be_fine_and_overlap_is_said(song):
+    with pytest.raises(LookupError, match="no clip starts in bars 1-4 on 'SERUM BASS'"):
+        run(live.clips, song, action="delete", track="SERUM BASS", bars="1-4")
+    r = run(live.clips, song, action="delete", track="SERUM BASS", bars="1-4", ok_if_empty=True)
+    assert r == {"action": "delete", "clips": [], "none": "no clip starts in bars 1-4 on 'SERUM BASS'",
+                 "selected": "clips that start in bars 1-4"}
+    assert song.tracks[1].arrangement_clips  # nothing deleted
+    r = run(live.clips, song, action="delete", track="SERUM BASS", bars="50-51", overlap=True)
+    assert r["clips"] == [{"track": "SERUM BASS", "name": "Bass A", "bars": "49-52"}]
+    assert song.tracks[1].arrangement_clips == []
+    with pytest.raises(ValueError, match="overlap does not go with it"):
+        run(live.clips, song, action="duplicate", bars="1-4", to_bar=9, overlap=True)
+
+
+def test_duplicate_refuses_to_copy_over_clips_unless_overwrite(song):
+    song.tracks[1].arrangement_clips.append(Clip("Bass B", 224.0, 240.0))
+    with pytest.raises(ValueError, match="bars 53-60 already hold clips: SERUM BASS: 'Bass B' 57-60. Nothing was copied"):
+        run(live.clips, song, action="duplicate", track="SERUM BASS", bars="49-52", to_bar=53, times=2)
+    assert len(song.tracks[1].arrangement_clips) == 2
+    r = run(live.clips, song, action="duplicate", track="SERUM BASS", bars="49-52", to_bar=53, times=2, overwrite=True)
+    assert r["overwrote"] == ["SERUM BASS: 'Bass B' 57-60"]
+
+
+def test_to_arrangement_skips_muted_tracks_and_clears_only_inside(song):
+    for t in song.tracks[:2]:
+        t.clip_slots[1] = Slot(Clip("loop " + t.name, 0.0, 16.0))
+    song.tracks[0].mute = True
+    r = run(live.clips, song, action="to_arrangement", scene="Groove", bars="17-24")
+    assert r["skipped_muted"] == ["BASS MID"] and [c["track"] for c in r["clips"]] == ["SERUM BASS"]
+    assert song.tracks[0].arrangement_clips == []
+    with pytest.raises(ValueError, match="bars 17-24 already hold clips: SERUM BASS: 'loop SERUM BASS' 17-20"):
+        run(live.clips, song, action="to_arrangement", scene="Groove", bars="17-24", skip_muted=False)
+    r = run(live.clips, song, action="to_arrangement", scene="Groove", bars="17-24", skip_muted=False, clear=True)
+    assert r["cleared"] == ["SERUM BASS: 'loop SERUM BASS' 17-20", "SERUM BASS: 'loop SERUM BASS' 21-24"]
+    assert [(c.start_time, c.end_time) for c in song.tracks[1].arrangement_clips if c.name.startswith("loop")] == [
+        (64.0, 80.0), (80.0, 96.0)]
+    song.tracks[1].arrangement_clips.append(Clip("long", 90.0, 120.0))
+    with pytest.raises(ValueError, match="these cross its edges: SERUM BASS: 'long' 23.5-31"):
+        run(live.clips, song, action="to_arrangement", scene="Groove", bars="17-24", track="SERUM BASS", clear=True)
+
+
+def vox(song):
+    t = Track("VOX", audio=True)
+    t.arrangement_clips = [AudioClip("vox", 384.0, 8.0, tempo=124.0)]
+    t.clip_slots[0] = Slot(AudioClip("vox loop", 0.0, 8.0, tempo=124.0))
+    song.tracks.append(t)
+    return t
+
+
+def test_set_changes_clip_properties_by_shown_value_and_reads_them_back(song):
+    t = vox(song)
+    r = run(live.clips, song, action="set", track="VOX", bars="97", clip={
+        "gain": "-3 dB", "pitch": "+2 st", "pitch_fine": -10, "warp_mode": "complex pro", "loop": "1-2",
+        "markers": "1-4", "launch_mode": "Gate", "legato": True, "name": "vox up"})
+    c = t.arrangement_clips[0]
+    assert (c.pitch_coarse, c.pitch_fine, c.warp_mode, c.looping, c.loop_start, c.loop_end) == (2, -10, 6, True, 0.0, 8.0)
+    after = r["clips"][0]["after"]
+    assert after["gain"] == "-3.0 dB" and after["pitch"] == "+2 st" and after["warp_mode"] == "Complex Pro"
+    assert (after["loop"], after["markers"], after["launch_mode"], after["legato"], after["name"]) == (
+        "1-2", "1-4", "Gate", "on", "vox up")
+    assert after["sounds"] == "97-101" and r["selected"] == "clips that start in bars 97-97"
+    s = run(live.clips, song, action="set", track="VOX", scene=1, clip={"warp": False, "loop": "off"})
+    assert s["clips"][0]["after"]["warp"] == "off" and "sounds" not in s["clips"][0]["after"] and s["scene"] == 1
+
+
+def test_set_checks_every_clip_first_and_refuses_audio_keys_on_midi(song):
+    vox(song)
+    with pytest.raises(ValueError, match="'Bass A' on 'SERUM BASS': 'Bass A' is a MIDI clip; gain belongs to audio"):
+        run(live.clips, song, action="set", bars="49-200", clip={"gain": "-3 dB"})
+    with pytest.raises(ValueError, match="clip has no 'volume'; it takes name, gain"):
+        run(live.clips, song, action="set", track="VOX", bars="97", clip={"volume": "-3 dB"})
+    with pytest.raises(ValueError, match="pitch is a whole number from -48 to 48"):
+        run(live.clips, song, action="set", track="VOX", bars="97", clip={"pitch": 60})
+    with pytest.raises(ValueError, match="offers the warp modes Beats, Tones, Texture, Re-Pitch, Complex, Complex Pro, not REX"):
+        run(live.clips, song, action="set", track="VOX", bars="97", clip={"warp_mode": "REX"})
+    with pytest.raises(ValueError, match="set needs clip"):
+        run(live.clips, song, action="set", track="VOX", bars="97")
+    assert song.tracks[-1].arrangement_clips[0].gain == 0.4
+
+
+def test_a_loop_moved_past_its_old_end_goes_in_the_order_live_takes(song):
+    class Strict(AudioClip):  # Live refuses a loop start at or after the loop end
+        def __setattr__(self, k, v):
+            if k == "loop_start" and hasattr(self, "loop_end") and v >= self.loop_end:
+                raise RuntimeError("LoopStart behind LoopEnd")
+            if k == "loop_end" and hasattr(self, "loop_start") and v <= self.loop_start:
+                raise RuntimeError("LoopEnd before LoopStart")
+            object.__setattr__(self, k, v)
+    t = vox(song)
+    t.arrangement_clips = [Strict("vox", 384.0, 8.0, tempo=124.0)]
+    run(live.clips, song, action="set", track="VOX", bars="97", clip={"loop": "5-6"})
+    c = t.arrangement_clips[0]
+    assert (c.loop_start, c.loop_end) == (16.0, 24.0)
+    run(live.clips, song, action="set", track="VOX", bars="97", clip={"loop": "1-2"})
+    assert (c.loop_start, c.loop_end) == (0.0, 8.0)
+
+
+def test_set_puts_every_clip_back_when_live_refuses_one(song):
+    class Refusing(AudioClip):
+        @property
+        def legato(self):
+            return False
+
+        @legato.setter
+        def legato(self, v):
+            if v:
+                raise RuntimeError("no legato here")
+    t = vox(song)
+    t.arrangement_clips.append(Refusing("vox 2", 416.0, 8.0, tempo=124.0))
+    with pytest.raises(RuntimeError, match="'vox 2' on 'VOX' refused legato: no legato here. Every clip has its old"):
+        run(live.clips, song, action="set", track="VOX", bars="97-110", clip={"pitch": 3, "legato": True})
+    assert [c.pitch_coarse for c in t.arrangement_clips] == [0, 0]

@@ -759,17 +759,30 @@ def write_notes(song, p, ctrl):
 
 # --- clips, scenes, tracks, transport, locators --------------------------------------------
 
-CLIP_ACTIONS = ("duplicate", "move", "delete", "mute", "unmute", "rename", "groove", "to_arrangement")
+CLIP_ACTIONS = ("duplicate", "move", "delete", "mute", "unmute", "rename", "groove", "to_arrangement", "set")
+
+
+def _occupied(song, tracks, start, end, moving=()):
+    """'TRACK: 'clip' 49-52' for each arrangement clip on tracks that overlaps [start, end), the clips being
+    moved left out: what a copy there would overwrite (Live trims or replaces them without a word)."""
+    return ["%s: '%s' %s" % (t.name, c.name, lom.bars_text(song, c.start_time, c.end_time))
+            for t in tracks for c in _clips(t) if c.start_time < end - 1e-6 and c.end_time > start + 1e-6
+            and not any(c == m for m in moving)]
 
 
 def clips(song, p, ctrl):
-    """Act on arrangement clips that start in `bars`, or on the session clips in `scene`, on one
-    track or every track: duplicate | move | delete | mute | unmute | rename | groove | to_arrangement.
+    """Act on arrangement clips that start in `bars` (overlap=true: that overlap them), or on the session clips
+    in `scene`, on one track or every track: duplicate | move | delete | mute | unmute | rename | groove |
+    to_arrangement | set.
 
     groove gives each clip the groove pool's `groove` ("none" takes it off); if Live refuses one clip,
     the clips before it get their old groove back. to_arrangement fills the arrangement `bars` with
     the scene's clips, each repeated back to back at its own length; a copy that would run past the
-    bars is left out and reported.
+    bars is left out and reported; muted tracks are skipped (skip_muted=false copies them too), and clear=true
+    deletes the clips lying inside the bars first. duplicate, move and to_arrangement refuse to copy over
+    clips already there, naming them, unless overwrite=true (29.11.2026: silent overwrites). set changes the
+    properties in `clip` (see _clip_plan) on every chosen clip and reads them back. ok_if_empty=true answers
+    an empty choice with no clips instead of an error (8 deletes wrapped in try/except on 29.11.2026).
     """
     action = p.get("action")
     if action not in CLIP_ACTIONS:
@@ -777,38 +790,79 @@ def clips(song, p, ctrl):
     tracks = [lom.track(song, p["track"])] if p.get("track") else list(song.tracks)
     where = "'%s'" % p["track"] if p.get("track") else "any track"
     session = p.get("scene") is not None
+    overlap = bool(p.get("overlap"))
     if action in ("duplicate", "move") and session:
         raise ValueError("%s works on arrangement clips (give bars); to put session clips in the arrangement use "
                          "to_arrangement" % action)
+    if action in ("duplicate", "move") and overlap:
+        raise ValueError("%s copies the clips that start in bars; overlap does not go with it" % action)
     if action == "to_arrangement" and not (session and p.get("bars")):
         raise ValueError("to_arrangement fills arrangement bars with a scene's clips: give scene and bars, "
                          "e.g. scene=\"DROP 1\", bars=\"89-112\"")
     if action == "rename" and not p.get("name"):
         raise ValueError("rename needs name")
+    if action == "set" and not (isinstance(p.get("clip"), dict) and p["clip"]):
+        raise ValueError("set needs clip: the properties to change, e.g. {\"gain\": \"-3 dB\", \"loop\": \"1-4\"}")
     if action == "groove":
         if not p.get("groove"):
             raise ValueError("groove needs groove: a name from the set's groove pool, or \"none\" to take it off")
         groove = None if p["groove"].strip().lower() == "none" else lom.find(
             song.groove_pool.grooves, p["groove"], "groove", " in the groove pool")
+    skipped = []
+    if action == "to_arrangement" and p.get("skip_muted", True):
+        skipped = [t.name for t in tracks if _on(t, "mute")]
+        tracks = [t for t in tracks if not _on(t, "mute")]
     if session:
         sc = lom.scene(song, p["scene"])
         number = list(song.scenes).index(sc) + 1
         slots = [(t, list(t.clip_slots)[number - 1]) for t in tracks]
         chosen = [(t, s.clip, s) for t, s in slots if s.has_clip]
+        selected = {"scene": number}
         if not chosen:
-            raise LookupError("no session clip in scene %d on %s" % (number, where))
+            if p.get("ok_if_empty"):
+                return dict({"action": action, "clips": [], "none": "no session clip in scene %d on %s" % (number, where)},
+                            **({"skipped_muted": skipped} if skipped else {}))
+            raise LookupError("no session clip in scene %d on %s%s" % (
+                number, where, " (muted tracks skipped: %s)" % _listed(skipped) if skipped else ""))
         before = [{"track": t.name, "name": c.name, "scene": number} for t, c, _ in chosen]
     else:
         if not p.get("bars"):
             raise ValueError("%s needs bars (arrangement clips) or scene (session clips)" % action)
         start, end = lom.parse_bars(song, p["bars"])
-        chosen = [(t, c, None) for t in tracks for c in _clips(t) if start - 1e-6 <= c.start_time < end - 1e-6]
+        span_text = lom.bars_text(song, start, end)
+        if overlap:
+            chosen = [(t, c, None) for t in tracks for c in _clips(t) if c.start_time < end - 1e-6 and c.end_time > start + 1e-6]
+        else:
+            chosen = [(t, c, None) for t in tracks for c in _clips(t) if start - 1e-6 <= c.start_time < end - 1e-6]
+        selected = {"selected": ("clips that overlap bars %s" if overlap else "clips that start in bars %s") % span_text}
         if not chosen:
-            raise LookupError("no clip starts in bars %s on %s" % (lom.bars_text(song, start, end), where))
+            why = "no clip %s bars %s on %s" % ("overlaps" if overlap else "starts in", span_text, where)
+            if p.get("ok_if_empty"):
+                return dict({"action": action, "clips": [], "none": why}, **selected)
+            raise LookupError(why)
         before = [{"track": t.name, "name": c.name, "bars": lom.bars_text(song, c.start_time, c.end_time)}
                   for t, c, _ in chosen]
+    if action == "set":
+        return _set_clips(song, chosen, before, p["clip"], session, selected)
     if action == "to_arrangement":
         start, end = lom.parse_bars(song, p["bars"])
+        targets = [t for t, _, _ in chosen]  # one session clip per track
+        inside = [(t, c) for t in targets for c in _clips(t) if c.start_time >= start - 1e-6 and c.end_time <= end + 1e-6]
+        if p.get("clear"):
+            crossing = [x for x in _occupied(song, targets, start, end, [c for _, c in inside])]
+            if crossing and not p.get("overwrite"):
+                raise ValueError("clear deletes only clips inside bars %s; these cross its edges: %s. Move or cut them, "
+                                 "or pass overwrite=true to copy over them" % (lom.bars_text(song, start, end),
+                                                                               _listed(crossing)))
+            cleared = ["%s: '%s' %s" % (t.name, c.name, lom.bars_text(song, c.start_time, c.end_time)) for t, c in inside]
+            for t, c in inside:
+                t.delete_clip(c)
+        else:
+            cleared = []
+            busy = _occupied(song, targets, start, end)
+            if busy and not p.get("overwrite"):
+                raise ValueError("bars %s already hold clips: %s. clear=true deletes those inside the bars first, "
+                                 "overwrite=true copies over them" % (lom.bars_text(song, start, end), _listed(busy)))
         left = []
         for t, c, _ in chosen:
             at = start
@@ -819,7 +873,8 @@ def clips(song, p, ctrl):
                 left.append({"track": t.name, "name": c.name, "bars": lom.bars_text(song, at, end),
                              "why": "a %g-beat clip does not fit" % c.length})
         return dict({"action": action, "clips": before, "to": lom.bars_text(song, start, end)},
-                    **({"left_empty": left} if left else {}))
+                    **dict(({"left_empty": left} if left else {}), **dict(({"cleared": cleared} if cleared else {}),
+                                                                          **({"skipped_muted": skipped} if skipped else {}))))
     if action in ("duplicate", "move"):
         if p.get("to_bar") is None:
             raise ValueError("%s needs to_bar" % action)
@@ -829,13 +884,22 @@ def clips(song, p, ctrl):
         span = end - start
         if action == "move" and (times != 1 or to < end and to + span > start):
             raise ValueError("move goes once, to bars that do not overlap the clips' own")
+        targets = []
+        for t, _, _ in chosen:  # each track once (Live hands out a new wrapper per read: compare with ==)
+            if not any(t == u for u in targets):
+                targets.append(t)
+        busy = _occupied(song, targets, to, to + times * span, [c for _, c, _ in chosen])
+        if busy and not p.get("overwrite"):
+            raise ValueError("bars %s already hold clips: %s. Nothing was copied; pass overwrite=true to copy over "
+                             "them" % (lom.bars_text(song, to, to + times * span), _listed(busy)))
         for k in range(times):
             for t, c, _ in chosen:
                 t.duplicate_clip_to_arrangement(c, to + k * span + (c.start_time - start))
         if action == "move":
             for t, c, _ in chosen:
                 t.delete_clip(c)
-        return {"action": action, "clips": before, "to": lom.bars_text(song, to, to + times * span), "times": times}
+        return dict({"action": action, "clips": before, "to": lom.bars_text(song, to, to + times * span), "times": times},
+                    **({"overwrote": busy} if busy else {}))
     if action == "groove":
         was = [c.groove for _, c, _ in chosen]
         for k, (t, c, _) in enumerate(chosen):
@@ -859,6 +923,187 @@ def clips(song, p, ctrl):
         return {"action": action, "clips": before}
     return {"action": action, "clips": [dict(row, name=c.name, **({"muted": bool(c.muted)} if action != "rename" else {}))
                                         for row, (t, c, _) in zip(before, chosen)]}
+
+
+# --- clip properties by name and bar (W1.11) ---------------------------------------------------
+#
+# Clip gain, warp and pitch took unguarded lom paths ("tracks[VOX].arrangement_clips[@97].gain" = 0.38), and on
+# 26.11.2026 cuts were reported done that Live did not play. So: properties by their shown values, all checked on
+# every clip before the first is set, put back if Live refuses one, and every clip read back.
+
+WARP_MODES = ["Beats", "Tones", "Texture", "Re-Pitch", "Complex", "REX", "Complex Pro"]
+LAUNCH_MODES = ["Trigger", "Gate", "Toggle", "Repeat"]
+CLIP_KEYS = ("name", "gain", "pitch", "pitch_fine", "warp", "warp_mode", "loop", "markers", "launch_mode", "legato")
+_AUDIO_ONLY = ("gain", "pitch", "pitch_fine", "warp", "warp_mode")
+_SNAPSHOT = ("name", "gain", "pitch_coarse", "pitch_fine", "warping", "warp_mode", "looping", "loop_start", "loop_end",
+             "start_marker", "end_marker", "launch_mode", "legato")
+
+
+def _clip_bars(song, text, what):
+    """'1-4' in the clip's own bars (bar 1 is the clip's beat 0, as Live's clip ruler shows) -> [from, to) beats."""
+    try:
+        return lom.parse_bars(song, text)
+    except ValueError:
+        raise ValueError("%s takes the clip's own bars, e.g. \"1-4\" (bar 1 is the clip's start), not '%s'" % (what, text))
+
+
+def _set_pair(clip, first, second, a, b):
+    """Set a start/end pair in the order Live accepts: the end first when the new start is past the old end."""
+    if a >= getattr(clip, second) - 1e-9:
+        setattr(clip, second, b)
+        setattr(clip, first, a)
+    else:
+        setattr(clip, first, a)
+        setattr(clip, second, b)
+
+
+def _clip_gain(clip, value):
+    """Clip gain by what Live shows ("-3 dB"): Live gives no str_for_value for a clip's gain, only the display of
+    the gain it holds, so the raw value is found by setting it and reading gain_display_string (bisection)."""
+    if not isinstance(value, str):
+        v = float(value)
+        if not 0.0 <= v <= 1.0:
+            raise ValueError("gain %g is outside 0..1 (raw); pass the shown value, e.g. \"-3 dB\"" % v)
+        clip.gain = v
+        return
+    want = params.display_number(value)
+    lo, hi = 0.0, 1.0
+    shown = lambda raw: (setattr(clip, "gain", raw), params.display_number(str(clip.gain_display_string)))[1]
+    at_lo, at_hi = shown(lo), shown(hi)
+    if want <= at_lo:
+        clip.gain = lo
+        return
+    if want >= at_hi:
+        clip.gain = hi
+        return
+    for _ in range(30):
+        mid = (lo + hi) / 2.0
+        if shown(mid) < want:
+            lo = mid
+        else:
+            hi = mid
+    clip.gain = hi
+
+
+def _clip_plan(song, clip, settings):
+    """Check settings for one clip: [(key, apply)], or the problem. Keys: name; gain ("-3 dB"); pitch (semitones,
+    "+2 st") and pitch_fine (cents); warp (on/off) and warp_mode ("Complex Pro"); loop (on/off, or "1-4" in the
+    clip's bars, which also switches it on); markers ("1-8": where it starts and ends playing); launch_mode
+    (Trigger, Gate, Toggle, Repeat); legato (on/off). Audio-only keys on a MIDI clip are refused."""
+    unknown = [k for k in settings if k not in CLIP_KEYS]
+    if unknown:
+        raise ValueError("clip has no %s; it takes %s" % (", ".join("'%s'" % k for k in unknown), ", ".join(CLIP_KEYS)))
+    audio = getattr(clip, "is_audio_clip", False)
+    midi_only = [k for k in settings if k in _AUDIO_ONLY and not audio]
+    if midi_only:
+        raise ValueError("'%s' is a MIDI clip; %s belong%s to audio clips" % (
+            clip.name, ", ".join(midi_only), "" if len(midi_only) > 1 else "s"))
+    plan = []
+    for k in [x for x in CLIP_KEYS if x in settings]:
+        v = settings[k]
+        if k == "name":
+            plan.append((k, lambda v=v: setattr(clip, "name", str(v))))
+        elif k == "gain":
+            if isinstance(v, str) and params.display_number(v) is None:
+                raise ValueError("gain takes what Live shows, e.g. \"-3 dB\", not '%s'" % v)
+            plan.append((k, lambda v=v: _clip_gain(clip, v)))
+        elif k in ("pitch", "pitch_fine"):
+            n = params.display_number(v) if isinstance(v, str) else float(v)
+            most = 48 if k == "pitch" else 50
+            if n is None or n != int(n) or not -most <= n <= most:
+                raise ValueError("%s is a whole number from -%d to %d %s, not '%s'" % (
+                    k, most, most, "semitones" if k == "pitch" else "cents", v))
+            attr = "pitch_coarse" if k == "pitch" else "pitch_fine"
+            plan.append((k, lambda a=attr, n=int(n): setattr(clip, a, n)))
+        elif k in ("warp", "legato"):
+            b = lom.to_bool(v, k)
+            plan.append((k, lambda a="warping" if k == "warp" else "legato", b=b: setattr(clip, a, b)))
+        elif k == "warp_mode":
+            m = WARP_MODES.index(lom.find([_Named(x) for x in WARP_MODES], str(v), "warp mode").name)
+            offered = list(getattr(clip, "available_warp_modes", range(len(WARP_MODES))))
+            if m not in offered:
+                raise ValueError("'%s' offers the warp modes %s, not %s" % (
+                    clip.name, ", ".join(WARP_MODES[x] for x in offered if x < len(WARP_MODES)), WARP_MODES[m]))
+            plan.append((k, lambda m=m: setattr(clip, "warp_mode", m)))
+        elif k == "launch_mode":
+            m = LAUNCH_MODES.index(lom.find([_Named(x) for x in LAUNCH_MODES], str(v), "launch mode").name)
+            plan.append((k, lambda m=m: setattr(clip, "launch_mode", m)))
+        elif k == "loop":
+            if isinstance(v, bool) or str(v).strip().lower() in ("on", "off", "true", "false"):
+                b = lom.to_bool(v, "loop")
+                plan.append((k, lambda b=b: setattr(clip, "looping", b)))
+            else:
+                a, b = _clip_bars(song, v, "loop")
+                plan.append((k, lambda a=a, b=b: (setattr(clip, "looping", True),
+                                                  _set_pair(clip, "loop_start", "loop_end", a, b))))
+        elif k == "markers":
+            a, b = _clip_bars(song, v, "markers")
+            plan.append((k, lambda a=a, b=b: _set_pair(clip, "start_marker", "end_marker", a, b)))
+    return plan
+
+
+def _clip_state(song, clip, session):
+    """A clip as it now is: its properties as shown and, on the arrangement, the bars it sounds in."""
+    out = {"name": clip.name}
+    if getattr(clip, "is_audio_clip", False):
+        if hasattr(clip, "gain_display_string"):
+            out["gain"] = str(clip.gain_display_string)
+        out["pitch"] = "%+d st" % clip.pitch_coarse if clip.pitch_coarse else "0 st"
+        if getattr(clip, "pitch_fine", 0):
+            out["pitch_fine"] = "%+d ct" % clip.pitch_fine
+        out["warp"] = "on" if clip.warping else "off"
+        if hasattr(clip, "warp_mode"):
+            out["warp_mode"] = WARP_MODES[int(clip.warp_mode)] if int(clip.warp_mode) < len(WARP_MODES) else clip.warp_mode
+    clip_bars = lambda a, b: lom.bars_text(song, a, b)
+    out["loop"] = clip_bars(clip.loop_start, clip.loop_end) if getattr(clip, "looping", False) else "off"
+    out["markers"] = clip_bars(clip.start_marker, clip.end_marker)
+    if hasattr(clip, "launch_mode"):
+        out["launch_mode"] = LAUNCH_MODES[int(clip.launch_mode)]
+    if hasattr(clip, "legato"):
+        out["legato"] = "on" if clip.legato else "off"
+    if not session:
+        out["sounds"] = lom.spans_text(song, _sounds(song, clip)) or "nowhere"
+    return out
+
+
+def _set_clips(song, chosen, before, settings, session, selected):
+    """Every clip's plan first; then each clip set, its snapshot put back on all of them if Live refuses one."""
+    plans, errors = [], []
+    for (t, c, _), row in zip(chosen, before):
+        try:
+            plans.append(_clip_plan(song, c, settings))
+        except Exception as e:
+            errors.append("'%s' on '%s': %s" % (c.name, t.name, e))
+    if errors:
+        raise ValueError("nothing was changed: " + "; ".join(errors))
+    snaps = []
+    for k, ((t, c, _), plan) in enumerate(zip(chosen, plans)):
+        snaps.append(dict((a, getattr(c, a)) for a in _SNAPSHOT if hasattr(c, a)))
+        try:
+            for key, apply in plan:
+                apply()
+        except Exception as e:
+            for (_, d, _), snap in reversed(list(zip(chosen[:k + 1], snaps))):
+                _restore_clip(d, snap)
+            raise RuntimeError("'%s' on '%s' refused %s: %s. Every clip has its old settings back"
+                               % (c.name, t.name, key, e))
+    rows = [dict(row, after=_clip_state(song, c, session)) for row, (_, c, _) in zip(before, chosen)]
+    return dict({"action": "set", "clips": rows}, **selected)
+
+
+def _restore_clip(clip, snap):
+    for a, v in snap.items():
+        if a not in ("loop_start", "loop_end", "start_marker", "end_marker"):
+            try:
+                setattr(clip, a, v)
+            except Exception:
+                pass
+    for first, second in (("loop_start", "loop_end"), ("start_marker", "end_marker")):
+        if first in snap:
+            try:
+                _set_pair(clip, first, second, snap[first], snap[second])
+            except Exception:
+                pass
 
 
 def _groove_name(groove):

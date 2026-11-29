@@ -119,8 +119,15 @@ class Clip:
         self.loop_start, self.loop_end = loop or (0.0, end - start + start_marker)
         self.end_marker = self.loop_end
         self.length = self.loop_end - self.loop_start
-        self.warping, self.pitch_coarse = True, 0
+        self.warping, self.pitch_coarse, self.pitch_fine = True, 0, 0
         self.groove = None  # a Groove from the song's groove pool, or None as in Live
+        self.gain, self.launch_mode, self.legato = 0.4, 0, False  # gain 0.4 shows 0.0 dB here (a model)
+        self.warp_mode, self.available_warp_modes = 0, [0, 1, 2, 3, 4, 6]
+
+    @property
+    def gain_display_string(self):
+        """Live shows the clip's gain only for the gain it holds; this curve is a model, not Live's."""
+        return "-inf dB" if self.gain <= 0 else "%.1f dB" % (20 * math.log10(self.gain / 0.4))
 
     def create_automation_envelope(self, param):
         self.envelopes = getattr(self, "envelopes", {})

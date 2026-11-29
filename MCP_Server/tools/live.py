@@ -274,13 +274,16 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
     @mcp.tool(annotations=_write("Edit clips", destructive=True, idempotent=False))
     def live_clips(ctx: Context,
                    action: Literal["duplicate", "move", "delete", "mute", "unmute", "rename", "groove",
-                                   "to_arrangement"],
+                                   "to_arrangement", "set"],
                    bars: str | None = None, scene: str | int | None = None, track: str | None = None,
                    to_bar: int | None = None, times: int = 1, name: str | None = None,
-                   groove: str | None = None) -> str:
+                   groove: str | None = None, clip: dict[str, Any] | None = None, overlap: bool = False,
+                   ok_if_empty: bool = False, overwrite: bool = False, skip_muted: bool = True,
+                   clear: bool = False) -> str:
         """Act on clips on one track, or on every track when track is left out. With bars ("49-52",
-        inclusive): the arrangement clips that START in those bars. With scene (name, or number from 1):
-        the session clips in that scene.
+        inclusive): the arrangement clips that START in those bars (overlap=True: every clip that overlaps
+        them; the reply's "selected" says which rule chose). With scene (name, or number from 1): the session
+        clips in that scene. An empty choice is an error unless ok_if_empty=True, which answers clips: [].
 
         duplicate copies arrangement clips to to_bar, `times` copies back to back (the bars' length apart);
         move copies once to to_bar and deletes the originals (bars may not overlap); delete; mute / unmute;
@@ -288,18 +291,29 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         name, or "none" to take the groove off, and returns each clip's groove before and after (if Live
         refuses one clip, the clips before it get their old groove back). to_arrangement takes scene and
         bars: it fills those arrangement bars with the scene's clips, each repeated back to back at its own
-        length (exact, no real-time recording); a copy that would run past the bars is left out and listed.
-        Returns the clips it acted on. Cmd+Z in Live undoes each step.
+        length (exact, no real-time recording); a copy that would run past the bars is left out and listed;
+        muted tracks are skipped unless skip_muted=False, and clear=True deletes the clips inside the bars first.
+        duplicate, move and to_arrangement refuse to copy over clips already there, naming them, unless
+        overwrite=True.
+
+        set changes `clip` properties on every chosen clip, all checked first, put back if Live refuses one, and
+        each clip read back with where it now sounds: name; gain ("-3 dB"); pitch (semitones, "+2 st") and
+        pitch_fine (cents); warp (on/off) and warp_mode ("Complex Pro", "Beats", ...); loop (on/off, or "1-4" in the
+        clip's own bars: bar 1 is the clip's start); markers ("1-8", where it starts and stops playing);
+        launch_mode (Trigger, Gate, Toggle, Repeat); legato. Gain, pitch and warp are for audio clips.
 
         Examples:
           live_clips("mute", bars="113-176", track="BASS STK")
           live_clips("duplicate", bars="1-8", to_bar=17, times=24)          -> every track's 8-bar loop over 17-208
-          live_clips("to_arrangement", scene="DROP 1", bars="89-112")      -> the DROP 1 scene over its section
+          live_clips("to_arrangement", scene="DROP 1", bars="89-112", clear=True)   -> the DROP 1 scene over its section
+          live_clips("delete", track="VOX", bars="97-104", overlap=True, ok_if_empty=True)
+          live_clips("set", track="VOX", bars="97", clip={"gain": "-3 dB", "pitch": -2, "warp_mode": "Complex Pro"})
+          live_clips("set", track="PERC", scene="DROP 1", clip={"loop": "1-2"})
           live_clips("groove", track="CLOSED HAT", bars="1-208", groove="Swing MPC 3000 16ths 57")
-          live_clips("groove", track="KICK", bars="1-208", groove="none")   -> the kick carries no groove
         """
         return out(call("live_clips", action=action, bars=bars, scene=scene, track=track, to_bar=to_bar, times=times,
-                        name=name, groove=groove))
+                        name=name, groove=groove, clip=clip, overlap=overlap or None, ok_if_empty=ok_if_empty or None,
+                        overwrite=overwrite or None, skip_muted=None if skip_muted else False, clear=clear or None))
 
     @mcp.tool(annotations=_write("Session scenes", destructive=True, idempotent=False))
     def live_scenes(ctx: Context, action: Literal["list", "create", "duplicate", "rename", "fire", "delete"] = "list",
