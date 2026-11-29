@@ -578,3 +578,15 @@ def test_live_browser_find_asks_again_until_the_roots_are_searched(song, monkeyp
     conn.send_command = send
     r = call("live_browser_find", contains="smp", limit=50)
     assert r["complete"] is True and len(r["matches"]) == 40 and len(conn.sent) > 1
+
+
+def test_a_raw_create_after_a_group_says_it_landed_outside(song):
+    group = Track("🥁 DRUMS")
+    group.is_foldable = True
+    kick = Track("KICK", audio=True)
+    kick.is_grouped, kick.group_track = True, group
+    song.tracks[1:1] = [group, kick]
+    r = lom.lom_call(song, {"path": "create_audio_track", "args": [3]}, Ctrl())
+    assert "outside '🥁 DRUMS'" in r["warning"] and 'in_group="🥁 DRUMS"' in r["warning"]
+    assert "warning" not in lom.lom_call(song, {"path": "create_audio_track", "args": [2]}, Ctrl())  # before KICK: inside
+    assert "warning" not in lom.lom_call(song, {"path": "create_midi_track", "args": [0]}, Ctrl())

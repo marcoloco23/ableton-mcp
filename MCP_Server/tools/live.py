@@ -28,6 +28,8 @@ INSTRUCTIONS = """Ableton Live, the set that is open right now. Conventions ever
   A bare number is Live's raw value; prefer the shown text.
 - Session view: name the scene, or give its number (1 is the top scene). With scene=, the notes tools read and write
   that slot's clip, its bars counted from the clip's start; live_scenes lists them, live_clips("to_arrangement") copies them.
+- New tracks go where they belong with live_tracks("create", in_group=...): Live puts a track created after a group's
+  last track outside the group. "this clip" / "the knob I'm on" is live_focus; when the job is done, live_handback.
 - Start with live_overview to know the set (its "audit" lines say what will trip the work up; live_audit adds the sidechain map),
   live_track to see one track's devices and settings. Use live_lom only for what no other tool covers.
 """

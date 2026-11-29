@@ -536,7 +536,33 @@ def lom_set(song, p, ctrl):
 def lom_call(song, p, ctrl):
     method = resolve(song, ctrl, p["path"])
     args = [lom_arg(song, ctrl, a) for a in p.get("args", [])]
-    return {"path": p["path"], "result": plain(method(*args))}
+    out = {"path": p["path"], "result": plain(method(*args))}
+    warning = _outside_group(song, p["path"], args)
+    if warning:
+        out["warning"] = warning
+    return out
+
+
+def _outside_group(song, path, args):
+    """A raw create_midi_track / create_audio_track right after a group's tracks lands outside the group (Live puts
+    a new track in the group of the track it is inserted before): say so. The discovery miss of 28-29.11.2026,
+    where in_group was not known (critique 2.4)."""
+    if path.split(".")[-1] not in ("create_midi_track", "create_audio_track") or not args:
+        return None
+    try:
+        ts, at = list(song.tracks), int(args[0])
+        if at < 1 or at >= len(ts):
+            return None
+        new, prev = ts[at], ts[at - 1]
+        group = prev if getattr(prev, "is_foldable", False) else (prev.group_track if getattr(prev, "is_grouped", False)
+                                                                 else None)
+        mine = new.group_track if getattr(new, "is_grouped", False) else None
+        if group is not None and not (mine is not None and mine == group):
+            return ("the new track is outside '%s' (Live groups a new track with the one it is inserted before); "
+                    "live_tracks(\"create\", in_group=\"%s\") puts it inside" % (group.name, group.name))
+    except Exception:
+        return None
+    return None
 
 
 def lom_arg(song, ctrl, a):
