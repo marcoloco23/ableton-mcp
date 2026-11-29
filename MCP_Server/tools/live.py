@@ -327,8 +327,9 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
 
     @mcp.tool(annotations=_write("Save the open set", destructive=False, idempotent=True))
     def live_save(ctx: Context) -> str:
-        """Save the open Live set (Cmd+S sent to Live) and confirm it: returns the .als written and when.
-        Fails, saying so, when no set file changed (a never-saved set opens Save As in Live instead).
+        """Save the open Live set (Cmd+S sent to Live) and confirm it: returns the set's own .als (Live's
+        file_path) once it is written again, and when. Fails, saying so, when that file did not change; a set
+        never saved is refused before any keystroke (Cmd+S would leave Live's Save As dialog open).
         Save before handing Live back, before Suno Bridge (it uploads the saved set) and before a backup copy.
 
         Example:
