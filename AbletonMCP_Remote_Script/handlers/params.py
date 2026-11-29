@@ -81,6 +81,23 @@ def resolve_value(param, value, iterations=40):
     return b
 
 
+def resolve_clamped(param, value):
+    """(raw, note): resolve_value, except that a shown value past an end of the range is set to that end and
+    the note says so. On 28.11.2026 (12:56) "51L" on a pan failed a whole live_set; Live's pan stops at 50L.
+    A raw number out of range is still an error: it is usually a shown value passed as a number."""
+    if isinstance(value, str) and not param.is_quantized:
+        target = display_number(value)
+        if target is not None:
+            lo, hi = float(param.min), float(param.max)
+            ends = [(display_number(param.str_for_value(lo)), lo), (display_number(param.str_for_value(hi)), hi)]
+            if None not in (ends[0][0], ends[1][0]):
+                (low, low_raw), (high, high_raw) = sorted(ends)
+                end = low_raw if target < low else (high_raw if target > high else None)
+                if end is not None:
+                    return end, "'%s' is past the end of %s; set to %s" % (value, param.name, param.str_for_value(end))
+    return resolve_value(param, value), None
+
+
 def find_parameter(device, name):
     """A device's parameter by its exact name, case-insensitive as a fallback."""
     params = list(device.parameters)

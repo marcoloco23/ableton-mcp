@@ -155,7 +155,8 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
     def live_track(ctx: Context, track: str, response_format: Format = "concise") -> str:
         """One track in depth: volume, pan and sends as shown, routing (output, input, monitor), every
         device with every parameter's shown value (racks with their chains), and its clips' bars.
-        Name a device after the track to read only that device.
+        Name a device after the track to read only that device. A name that matches nothing exactly but is
+        close to exactly one name is read as that name, and resolved_as says so (reads only; writes never guess).
 
         "concise" gives each device's parameters as {name: shown value}; "detailed" adds raw value,
         min, max and, for switches and menus, the items to choose from.
@@ -168,10 +169,16 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         return out(call("live_track", track=track, response_format=response_format))
 
     @mcp.tool(annotations=_write("Set parameters and track settings", destructive=False, idempotent=True))
-    def live_set(ctx: Context, changes: list[Change]) -> str:
+    def live_set(ctx: Context, changes: list[Change], override: bool = False) -> str:
         """Set any number of parameters and track settings in one round trip, by the value Live shows.
         Every target and value is checked first; if one is wrong nothing is changed and each problem is
         listed. Returns each target's shown value before and after (keep it to undo).
+
+        A parameter with automation is refused: setting it would stop its lane silently. override=True sets it
+        anyway and says so; the value "re-enable" makes an overridden parameter follow its lane again. A shown
+        value past the end of its range is set to that end ("51L" -> 50L) and the change's notes say so. A device
+        that is the only one of its kind answers to the kind ("KICK / Simpler" after a sample renamed it), a
+        parameter to another spelling ("Dry Wet") or alias (Utility "Gain" is "Output"); resolved_as says how.
 
         target is "Track / Device / Param" or "Track / <setting>" with setting volume, pan, send A (or the
         return's name), mute, solo, arm (on/off), output, output channel, input, input channel (an option
@@ -184,8 +191,9 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
                     {"target": "BASS MID / volume", "value": "-6 dB"}])
           live_set([{"target": "PAD / send A-Reverb", "value": "-12 dB"}, {"target": "PAD / pan", "value": "15L"}])
           live_set([{"target": "RESAMPLE / input", "value": "Resampling"}, {"target": "RESAMPLE / monitor", "value": "Off"}])
+          live_set([{"target": "PAD / Auto Filter / Frequency", "value": "re-enable"}])   -> follows its lane again
         """
-        return out(call("live_set", changes=changes))
+        return out(call("live_set", changes=changes, override=override or None))
 
     @mcp.tool(annotations=_write("Run a whole job in one undo step", destructive=True, idempotent=False))
     def live_batch(ctx: Context, jobs: list[dict], preview: bool = False) -> str:

@@ -23,8 +23,15 @@ from . import params
 # --- names -------------------------------------------------------------------------------
 
 def label(item):
-    """What Live shows for an item: its name, or a routing option's display name."""
-    return str(item.name if hasattr(item, "name") else item.display_name)
+    """What Live shows for an item: its name, or a routing option's display name; anything else as text
+    (a clip slot has neither: the 'display_name' crash of 28.11.2026, 11:41)."""
+    if hasattr(item, "name"):
+        return str(item.name)
+    return str(item.display_name) if hasattr(item, "display_name") else str(item)
+
+
+def _named(item):
+    return hasattr(item, "name") or hasattr(item, "display_name")
 
 
 def _norm(text):
@@ -68,6 +75,11 @@ def find(items, key, what="item", where=""):
         same = _matches(items, m.group(1))
         if 1 <= int(m.group(2)) <= len(same):
             return same[int(m.group(2)) - 1]
+    if str(key).strip().isdigit() and items and not any(_named(x) for x in items):
+        # brackets stay names (a track named "808" must never become position 808); things with no
+        # name at all, such as clip slots, are reached by position (critique I, 29.11.2026)
+        raise LookupError("%ss%s have no names: [%s] is not a position; positions are '.%s' (counted from 0, "
+                          "%d there)" % (what, where, key, key.strip(), len(items)))
     raise LookupError(names_hint(items, key, what, where))
 
 
@@ -83,8 +95,13 @@ def scene(song, key):
     return scenes[n - 1]
 
 
-def _take(parts, i, items, what, where=""):
-    """The item named by the longest run of '/'-parts from i (names may hold a '/'), and where the rest starts."""
+def _take(parts, i, items, what, where="", fallbacks=(), notes=None):
+    """The item named by the longest run of '/'-parts from i (names may hold a '/'), and where the rest starts.
+
+    Only when no run names an item exactly (or ignoring case) are the ``fallbacks`` tried, each over every run,
+    longest first: so a forgiving match can never take a name that resolved before (28.11.2026). A fallback is
+    fn(items, key, what, where) -> (item, how) or None, and raises Ambiguous when several would do; ``how`` goes
+    into ``notes`` as "'key' -> 'name' (how)"."""
     items, error = list(items), None
     for k in range(len(parts), i, -1):
         try:
@@ -93,7 +110,75 @@ def _take(parts, i, items, what, where=""):
             raise
         except LookupError as e:
             error = e  # the last one tried is the shortest name: the one worth reporting
+    for fallback in fallbacks:
+        for k in range(len(parts), i, -1):
+            key = "/".join(parts[i:k]).strip()
+            hit = fallback(items, key, what, where)
+            if hit is not None:
+                if notes is not None:
+                    notes.append("'%s' -> '%s' (%s)" % (key, label(hit[0]), hit[1]))
+                return hit[0], k
     raise error
+
+
+# --- forgiving names (W1.7): what a write may take, and what only a read may ---------------------
+
+def _compact(text):
+    """'Dry/Wet', 'Dry Wet', 'DryWet' and 'dry-wet' are one name."""
+    return re.sub(r"[^0-9a-z]+", "", str(text).lower())
+
+
+def _one(hits, key, what, where, how):
+    if len(hits) == 1:
+        return hits[0], how
+    if len(hits) > 1:
+        raise Ambiguous("'%s' could be any of %d %ss%s: %s; name one" % (
+            key, len(hits), what, where, ", ".join("'%s'" % label(h) for h in hits)))
+    return None
+
+
+def _loose(items, key, what, where):
+    """The one item whose name is the key once spaces, slashes, dashes and case are ignored."""
+    k = _compact(key)
+    return _one([x for x in items if k and _compact(label(x)) == k], key, what, where, "same name, spelled differently")
+
+
+# Parameter names this Live build shows under another name than the one people (and the saved set) use,
+# per device class (read 21.11.2026, .claude/rules/production.md): Utility's gain shows as "Output".
+PARAM_ALIASES = {"utility": {"gain": "Output"}, "stereogain": {"gain": "Output"}}
+
+
+def _alias(device):
+    kinds = [_compact(getattr(device, a, "")) for a in ("class_display_name", "class_name")]
+
+    def fallback(items, key, what, where):
+        for kind in kinds:
+            name = PARAM_ALIASES.get(kind, {}).get(_compact(key))
+            if name:
+                hits = _matches(items, name)
+                if len(hits) == 1:
+                    return hits[0], "Live shows %s's %s as '%s'" % (getattr(device, "class_display_name", kind), key, name)
+        return None
+    return fallback
+
+
+def _by_class(items, key, what, where):
+    """The one device of that kind: 'KICK / Simpler' after a sample renamed the Simpler 'kick 04' (twice on
+    28.11.2026, 11:40 and 11:50). Two Simplers on the track: refused, naming both."""
+    k = _compact(key)
+    hits = [x for x in items if k and k in (_compact(getattr(x, "class_display_name", "")),
+                                            _compact(getattr(x, "class_name", "")))]
+    return _one(hits, key, "device", where, "the only %s%s" % (getattr(hits[0], "class_display_name", key) if hits else key,
+                                                              where))
+
+
+def _close(items, key, what, where):
+    """For reads only: the one name difflib finds close (never for a write, critique I)."""
+    names = [label(x) for x in items]
+    close = difflib.get_close_matches(key, names, 2, 0.75)
+    if len(close) == 1 and names.count(close[0]) == 1:
+        return items[names.index(close[0])], "the only close name"
+    return None
 
 
 # --- targets: "Track / Device / Param" ------------------------------------------------------
@@ -123,10 +208,12 @@ def track(song, name):
 
 
 class Target(object):
-    """What a target names: a track, a device on it, one of its parameters, or a track setting."""
+    """What a target names: a track, a device on it, one of its parameters, or a track setting.
+    resolved: how a name that matched only forgivingly was read ("'Simpler' -> 'kick 04' (the only Simpler …)")."""
 
-    def __init__(self, text, track, device=None, param=None, setting=None):
+    def __init__(self, text, track, device=None, param=None, setting=None, resolved=None):
         self.text, self.track, self.device, self.param, self.setting = text, track, device, param, setting
+        self.resolved = resolved or []
 
 
 def send_param(song, trk, which):
@@ -139,37 +226,46 @@ def send_param(song, trk, which):
     return sends[returns.index(find(returns, w, "return track"))]
 
 
-def target(song, text):
+def target(song, text, read=False):
     """Resolve 'Track', 'Track / Device[ / Chain / Device …][ / Param]' or 'Track / <setting>'.
 
     Settings: volume, pan, send <A | return name>, mute, solo, arm, output, output channel,
     input, input channel, monitor. A rack's chains are walked by name.
+
+    Names match exactly, then ignoring case. Only when that fails: a parameter spelled differently
+    ('Dry Wet' for 'Dry/Wet') or under its alias (Utility 'Gain' is 'Output'), a device by its kind when it
+    is the only one ('KICK / Simpler'). read=True (live_track) also takes the one close name difflib
+    finds. Each forgiving match is listed in Target.resolved.
     """
+    notes = []
+    close = (_close,) if read else ()
     parts = text.split("/")
-    t, i = _take(parts, 0, all_tracks(song), "track")
+    t, i = _take(parts, 0, all_tracks(song), "track", fallbacks=close, notes=notes)
     trk = t.track if isinstance(t, _Master) else t
     if i == len(parts):
-        return Target(text, trk)
+        return Target(text, trk, resolved=notes)
     rest = _norm("/".join(parts[i:])).lower()
     if rest in TRACK_SETTINGS:
         md = trk.mixer_device
         if rest == "volume":
-            return Target(text, trk, param=md.volume)
+            return Target(text, trk, param=md.volume, resolved=notes)
         if rest == "pan":
-            return Target(text, trk, param=md.panning)
-        return Target(text, trk, setting=rest)
+            return Target(text, trk, param=md.panning, resolved=notes)
+        return Target(text, trk, setting=rest, resolved=notes)
     if rest.startswith("send "):
-        return Target(text, trk, param=send_param(song, trk, "/".join(parts[i:]).strip()[5:]))
+        return Target(text, trk, param=send_param(song, trk, "/".join(parts[i:]).strip()[5:]), resolved=notes)
     holder, where = trk, " on '%s'" % trk.name
     while True:
-        dev, i = _take(parts, i, holder.devices, "device", where)
+        dev, i = _take(parts, i, holder.devices, "device", where, (_by_class,) + close, notes)
         if i == len(parts):
-            return Target(text, trk, device=dev)
+            return Target(text, trk, device=dev, resolved=notes)
         not_param = LookupError("'%s' goes past a parameter of '%s'" % (text, dev.name))
         try:
-            prm, j = _take(parts, i, dev.parameters, "parameter", " on '%s'" % dev.name)
+            # a rack's chain names come before a close parameter name: 'Drum Rack / Kick' is the chain
+            prm, j = _take(parts, i, dev.parameters, "parameter", " on '%s'" % dev.name,
+                           (_loose, _alias(dev)) + (() if getattr(dev, "can_have_chains", False) else close), notes)
             if j == len(parts):
-                return Target(text, trk, device=dev, param=prm)
+                return Target(text, trk, device=dev, param=prm, resolved=notes)
         except Ambiguous:
             raise
         except LookupError as e:
@@ -177,7 +273,7 @@ def target(song, text):
         if not getattr(dev, "can_have_chains", False):
             raise not_param
         try:
-            chain, i = _take(parts, i, dev.chains, "chain", " in '%s'" % dev.name)
+            chain, i = _take(parts, i, dev.chains, "chain", " in '%s'" % dev.name, close, notes)
         except Ambiguous:
             raise
         except LookupError as e:

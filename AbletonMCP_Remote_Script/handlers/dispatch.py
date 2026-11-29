@@ -1303,7 +1303,7 @@ def _preview_job(song, job):
     if name not in _JOBS:
         raise ValueError("a job is {\"do\": one of %s, ...its own fields}; got '%s'" % (", ".join(_JOBS), name))
     if name == "live_set":
-        return live.check_changes(song, job.get("changes"))
+        return live.check_changes(song, job.get("changes"), job.get("override"))
     if name == "live_load" and (job.get("bar") is not None or job.get("scene") is not None):
         import os
         if not os.path.isfile(str(job.get("item"))):

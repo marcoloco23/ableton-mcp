@@ -387,13 +387,14 @@ def track(song, p, ctrl):
     """One track in depth: mixer, sends, routing, every device with every parameter as shown, clips.
     p["track"] may go down to one device: 'SERUM BASS / Saturator'."""
     concise = _concise(p)
-    tg = lom.target(song, p["track"])
+    tg = lom.target(song, p["track"], read=True)
     if tg.param is not None or tg.setting:
         raise ValueError("'%s' is a setting; live_track reads a track or a device on it" % p["track"])
     t = tg.track
+    named = {"resolved_as": tg.resolved} if tg.resolved else {}
     if tg.device is not None:
-        return {"track": t.name, "device": _device(tg.device, concise)}
-    out = {"name": t.name, "kind": _kind(t)}
+        return dict({"track": t.name, "device": _device(tg.device, concise)}, **named)
+    out = dict({"name": t.name, "kind": _kind(t)}, **named)
     if getattr(t, "is_grouped", False):
         out["group"] = t.group_track.name
     out["flags"] = _flags(t)
@@ -416,32 +417,62 @@ class _Named(object):
         self.name = name
 
 
-def _prepare(song, change, earlier):
-    """Check one change without applying it: (before, apply, undo, after).
+def _prepare(song, change, earlier, override=False):
+    """Check one change without applying it: (before, apply, undo, after, extra).
 
     ``earlier`` holds the (track, setting) pairs earlier changes in the same call set (tracks compared
     with ==: Live hands out a new wrapper for the same track on every read, so id() differs): a
     routing channel after its routing type is looked up when it is applied, among the
     channels the new type offers.
+
+    ``extra`` is what the reply adds to the change: resolved_as (a name matched forgivingly, lom.target) and
+    notes (a value clamped to the end of its range, an automation overridden).
+
+    A parameter with automation (automation_state 1) is refused unless override (the call's or the change's):
+    setting it silently stops its lane, which then plays the knob, not the automation (W1.10; saved_set and
+    dj produce ab already guarded this). The value "re-enable" makes an overridden parameter follow its lane again.
     """
     if not isinstance(change, dict) or "target" not in change or "value" not in change:
         raise ValueError("each change is {\"target\": \"Track / Device / Param\", \"value\": \"110 Hz\"}")
     text, value = change["target"], change["value"]
     tg = lom.target(song, text)
     t = tg.track
+    extra = {"resolved_as": list(tg.resolved)} if tg.resolved else {}
+    notes = []
     if tg.param is not None or tg.device is not None:
         prm = tg.param
         if prm is None:
             prm = next((x for x in tg.device.parameters if x.name == "Device On"), None)
             if prm is None:
                 raise ValueError("'%s' is a device; set one of its parameters, or switch it with on/off" % text)
-            value = 1.0 if lom.to_bool(value, text) else 0.0
+            if not (isinstance(value, str) and value.strip().lower() == "re-enable"):
+                value = 1.0 if lom.to_bool(value, text) else 0.0
         if not getattr(prm, "is_enabled", True):
             raise ValueError("'%s' cannot be changed now: Live has it disabled (a macro or another control holds it)"
                              % text)
-        raw, old = params.resolve_value(prm, value), prm.value
+        state, old = getattr(prm, "automation_state", 0), prm.value
+        if isinstance(value, str) and value.strip().lower() == "re-enable":
+            if not state:
+                raise ValueError("'%s' has no automation to re-enable" % text)
+            extra["notes"] = ["follows its automation again" if state == 2 else "already followed its automation"]
+            return (lom.shown(prm), prm.re_enable_automation, lambda: setattr(prm, "value", old),
+                    lambda: lom.shown(prm), extra)
+        if state == 1:
+            if not (override or change.get("override")):
+                raise ValueError("'%s' has automation: setting it stops the lane, and Live then plays the knob instead. "
+                                 "Change the automation (live_automate), or pass override=true to set it anyway; the "
+                                 "value \"re-enable\" puts the lane back afterwards" % text)
+            notes.append("overrides its automation: the lane stops until the value \"re-enable\" (or Live's "
+                         "Re-Enable Automation)")
+        elif state == 2:
+            notes.append("its automation was already overridden; the value \"re-enable\" makes it follow the lane again")
+        raw, clamped = params.resolve_clamped(prm, value)
+        if clamped:
+            notes.insert(0, clamped)
+        if notes:
+            extra["notes"] = notes
         return (lom.shown(prm), lambda: setattr(prm, "value", raw), lambda: setattr(prm, "value", old),
-                lambda: lom.shown(prm))
+                lambda: lom.shown(prm), extra)
     s = tg.setting
     if s is None:
         raise ValueError("'%s' names a track; add a device, parameter or setting (volume, pan, send A, mute, solo, "
@@ -454,28 +485,28 @@ def _prepare(song, change, earlier):
     if s in ("mute", "solo", "arm"):
         b, old = lom.to_bool(value, text), bool(getattr(t, s))
         read = lambda: "on" if getattr(t, s) else "off"
-        return (read(), lambda: setattr(t, s, b), lambda: setattr(t, s, old), read)
+        return (read(), lambda: setattr(t, s, b), lambda: setattr(t, s, old), read, extra)
     if s == "monitor":
         m = lom.MONITOR.index(lom.find([_Named(x) for x in lom.MONITOR], str(value), "monitor setting").name)
         old = t.current_monitoring_state
         read = lambda: lom.MONITOR[t.current_monitoring_state]
         return (read(), lambda: setattr(t, "current_monitoring_state", m),
-                lambda: setattr(t, "current_monitoring_state", old), read)
+                lambda: setattr(t, "current_monitoring_state", old), read, extra)
     attr = lom.ROUTING[s]
     pick = lambda: lom.find(getattr(t, "available_%ss" % attr), str(value), "%s option" % s, " of '%s'" % t.name)
     later = s.endswith(" channel") and any(tr == t and st == s.split()[0] for tr, st in earlier)
     option = None if later else pick()
     old = getattr(t, attr)
     read = lambda: _route(t, attr)
-    return (_route(t, attr), lambda: setattr(t, attr, option or pick()), lambda: setattr(t, attr, old), read)
+    return (_route(t, attr), lambda: setattr(t, attr, option or pick()), lambda: setattr(t, attr, old), read, extra)
 
 
-def check_changes(song, changes):
+def check_changes(song, changes, override=False):
     """live_set's changes, checked and not applied: "target: before -> value", or the problem with each."""
     out, errors, earlier = [], [], []
     for k, change in enumerate(changes or []):
         try:
-            before = _prepare(song, change, earlier)[0]
+            before = _prepare(song, change, earlier, override)[0]
             tg = lom.target(song, change["target"])
             earlier.append((tg.track, tg.setting))
             out.append("%s: %s -> %s" % (change["target"], before, change["value"]))
@@ -490,11 +521,12 @@ def check_changes(song, changes):
 
 def set_values(song, p, ctrl):
     """Apply every change or none. Each target and value is checked before the first is set; if Live
-    still refuses one, the changes already made are put back from their recorded before-values."""
+    still refuses one, the changes already made are put back from their recorded before-values.
+    override=true (or "override": true on one change) sets automated parameters too (see _prepare)."""
     prepared, errors, earlier = [], [], []
     for k, change in enumerate(p.get("changes") or []):
         try:
-            prepared.append((change["target"], _prepare(song, change, earlier)))
+            prepared.append((change["target"], _prepare(song, change, earlier, p.get("override"))))
             tg = lom.target(song, change["target"])
             earlier.append((tg.track, tg.setting))
         except Exception as e:
@@ -504,7 +536,7 @@ def set_values(song, p, ctrl):
     if not prepared:
         raise ValueError("changes is empty")
     out, undo = [], []
-    for k, (text, (before, apply, back, after)) in enumerate(prepared):
+    for k, (text, (before, apply, back, after, extra)) in enumerate(prepared):
         try:
             apply()
         except Exception as e:
@@ -516,7 +548,7 @@ def set_values(song, p, ctrl):
             raise RuntimeError("change %d (%s) failed in Live: %s. The %d change(s) before it were put back"
                                % (k + 1, text, e, len(undo)))
         undo.append(back)
-        out.append({"target": text, "before": before, "after": after()})
+        out.append(dict({"target": text, "before": before, "after": after()}, **extra))
     return {"changed": out}
 
 
