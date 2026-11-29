@@ -3,18 +3,21 @@
 Each tool is one socket command of the same name, run inside Live by
 AbletonMCP_Remote_Script/handlers/live.py (the escape hatch live_lom by lom.py), so a job
 is one round trip and Live's own error comes back word for word.
+
+The tools are a thin face over MCP_Server.client.Live (29.11.2026): its waits (locators, meters), guards (the
+live_load memory stop), timeouts and errors are the same for every caller, MCP or python.
 """
 
 import json
-import time
+import subprocess
+from pathlib import Path
 from typing import Any, Callable, Literal, TypedDict
 
 from mcp.server.fastmcp import Context
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from MCP_Server import live_memory
-from MCP_Server.connection import AbletonError
+from MCP_Server.client import Live
 
 INSTRUCTIONS = """Ableton Live, the set that is open right now. Conventions every live_* tool shares:
 - Things are named, never numbered. A target is "Track / Device / Param", e.g. "BASS MID / EQ Eight / 1 Frequency A";
@@ -33,6 +36,35 @@ INSTRUCTIONS = """Ableton Live, the set that is open right now. Conventions ever
 """
 
 Format = Literal["concise", "detailed"]
+
+REPO = Path(__file__).resolve().parents[2]  # the checkout this server's code runs from
+
+
+def code_version(root: Path = REPO) -> tuple[str, str] | None:
+    """(HEAD commit, git tree of MCP_Server/ at HEAD) of the checkout; None outside a git checkout. The tree, not the
+    commit, says whether the server's code changed: a docs-only commit leaves it as it was."""
+    try:
+        r = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD", "HEAD:MCP_Server"], capture_output=True,
+                           text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = r.stdout.split()
+    return (lines[0], lines[1]) if r.returncode == 0 and len(lines) == 2 else None
+
+
+# Recorded once, when the server imports its tools: the code this process runs. 29.11.2026 (critique D): the session
+# had no live_save because the server process predated #39, and nothing said so.
+STARTED = code_version()
+
+
+def stale_server(started: tuple[str, str] | None = None, now: tuple[str, str] | None = None) -> str | None:
+    """A warning when the repo on disk holds other MCP_Server code than this process started with."""
+    started = started or STARTED
+    now = now or code_version()
+    if not started or not now or started[1] == now[1]:
+        return None
+    return (f"MCP server is older than the repo: it runs MCP_Server from {started[0][:7]}, the repo on disk is at "
+            f"{now[0][:7]} with other server code; restart the MCP server (/mcp reconnect) to get it")
 
 
 class Change(TypedDict):
@@ -57,17 +89,6 @@ def _write(title: str, destructive: bool, idempotent: bool) -> ToolAnnotations:
                            openWorldHint=False)
 
 
-def _grid_rows(grid: str, start_bar: int) -> list[list[float]]:
-    """Grid notation (4/4, 16 steps a bar) -> note rows from start_bar."""
-    from MCP_Server.grid_notation import parse_grid
-
-    rows = []
-    for n in parse_grid(grid):
-        at = float(n["start_time"])
-        rows.append([start_bar + int(at // 4), round(at % 4 + 1, 6), n["pitch"], n["duration"], n.get("velocity", 100)])
-    return rows
-
-
 def _grid_text(rows: list[list[Any]], first_bar: float) -> str:
     from MCP_Server.grid_notation import notes_to_grid
 
@@ -76,43 +97,32 @@ def _grid_text(rows: list[list[Any]], first_bar: float) -> str:
     return notes_to_grid(notes)
 
 
-# Jobs Live may work on for up to a minute (the Remote Script's dispatch.timeout); the rest answer in 10 s.
-LONG = ("lom_batch", "live_overview", "live_audit", "live_track", "live_notes_read", "live_notes_write", "live_clips", "live_load")
-
-
 def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
-    def call(command: str, **params: Any) -> Any:
-        body = {k: v for k, v in params.items() if v is not None}
+    live = Live(get_ableton_connection)
+
+    def run(job: Callable[[], Any]) -> Any:
+        """A client call; whatever it raises (Live's refusal word for word, "not finished", "Is Live open…",
+        a saved-set refusal) becomes the tool's error."""
         try:
-            return get_ableton_connection().send_command(command, body, timeout=65.0 if command in LONG else 15.0)
-        except AbletonError as e:
-            msg = str(e)
-            if msg.startswith("Timeout") and "read the state" not in msg:
-                msg += ". Live may still be finishing it; read the state before retrying."
-            raise ToolError(msg) from e
-        except TimeoutError as e:
-            raise ToolError(str(e)) from e
+            return job()
+        except ToolError:
+            raise
         except Exception as e:
-            raise ToolError(f"Live did not answer ({e}). Is Live open with AbletonMCP on as a control surface?") from e
+            raise ToolError(str(e)) from e
+
+    def call(command: str, **params: Any) -> Any:
+        return run(lambda: live.call(command, **params))
 
     def out(result: Any) -> str:
         return json.dumps(result, ensure_ascii=False)
-
-    def saved_set(job: Callable[..., Any], *args: Any) -> str:
-        """A job on the saved set (MCP_Server/saved_set.py): it reads Live, never sets anything there."""
-        from MCP_Server import saved_set as S
-
-        try:
-            return out(job(S, get_ableton_connection(), *args))
-        except S.Refused as e:
-            raise ToolError(str(e)) from e
 
     @mcp.tool(annotations=_read("Read the whole set"))
     def live_overview(ctx: Context, response_format: Format = "concise") -> str:
         """The whole open set in one call: tempo, loop, the sections (from the locators) with the tracks
         heard in each, and every track with its group, mute/solo/arm/frozen flags, volume as shown,
         output, device names and the bars its clips cover; then return tracks and the master.
-        Read this before saying anything about the set.
+        Read this before saying anything about the set. When the repo on disk holds newer server code than this
+        MCP server runs, "server" comes first and says to restart the MCP server.
 
         What sounds where, as Live plays it: a track whose input is another track and whose monitor is In
         (or Auto while armed, where it plays no clip) says plays_via, input and monitor, and is heard
@@ -131,7 +141,11 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
           live_overview()                              -> what plays in BREAK, which tracks are muted
           live_overview(response_format="detailed")    -> every clip's name and bars
         """
-        return out(call("live_overview", response_format=response_format))
+        result = call("live_overview", response_format=response_format)
+        stale = stale_server()
+        if stale and isinstance(result, dict):
+            result = {"server": stale, **result}  # first, at the head
+        return out(result)
 
     @mcp.tool(annotations=_read("Audit the set before work"))
     def live_audit(ctx: Context) -> str:
@@ -257,11 +271,8 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
           live_notes_write("DRUMS", start_bar=65, bars=1, grid="KK|o---o---o---o---|\\nHC|--x---x---x---x-|")
           live_notes_write("BASS", start_bar=1, bars=2, scene="Groove", notes=[[1, 1, 38, 0.45, 110], [2, 2.5, 36, 0.4, 100]])
         """
-        if (notes is None) == (grid is None):
-            raise ToolError("give notes or grid, one of the two")
-        rows = _grid_rows(grid, start_bar) if grid is not None else notes
-        return out(call("live_notes_write", track=track, start_bar=start_bar, bars=bars, notes=rows, mode=mode,
-                        clip_name=clip_name, scene=scene))
+        return out(run(lambda: live.notes_write(track, start_bar, bars, notes=notes, grid=grid, mode=mode,
+                                                clip_name=clip_name, scene=scene)))
 
     @mcp.tool(annotations=_write("Edit clips", destructive=True, idempotent=False))
     def live_clips(ctx: Context,
@@ -316,14 +327,14 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
 
     @mcp.tool(annotations=_write("Save the open set", destructive=False, idempotent=True))
     def live_save(ctx: Context) -> str:
-        """Save the open Live set (Cmd+S sent to Live) and confirm it: returns the .als written and when.
-        Fails, saying so, when no set file changed (a never-saved set opens Save As in Live instead).
+        """Save the open Live set (Cmd+S sent to Live) and confirm it: returns the set's own .als (Live's
+        file_path) once it is written again, and when. Fails, saying so, when that file did not change; a set
+        never saved is refused before any keystroke (Cmd+S would leave Live's Save As dialog open).
         Save before handing Live back, before Suno Bridge (it uploads the saved set) and before a backup copy.
 
         Example:
           live_save()   -> {"saved": ".../2026-11-28 — Stank Face.als", "at": "13:37:02"}"""
-        import live_save as saver
-        return out(saver.save())
+        return out(run(live.save))
 
     @mcp.tool(annotations=_write("Create, duplicate, delete or rename tracks", destructive=True, idempotent=False))
     def live_tracks(ctx: Context, action: Literal["create", "duplicate", "delete", "rename"], track: str | None = None,
@@ -379,25 +390,7 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
           live_locators("set", bar=97, name="BREAK")
           live_locators("set", locator="BREAK", name="BREAK 1")
         """
-        result = call("live_locators", action=action, bar=bar, name=name, locator=locator)
-        if "pending" not in result:
-            return out(result)
-        for _ in range(15):  # Live needs about 4 ticks (move, settle, toggle, check); poll up to 3 s
-            time.sleep(0.2)
-            listed = call("live_locators", action="list")
-            mine = [r for r in listed.get("recent", []) if abs(r["asked_bar"] - result["bar"]) < 1e-6]
-            if mine:
-                break
-        else:
-            raise ToolError(f"Live did not finish the locator at bar {result['bar']:g} within 3 s; "
-                            f"locators now: {listed['locators']}")
-        r = mine[-1]
-        if r.get("error"):
-            raise ToolError(f"locator at bar {result['bar']:g}: {r['error']}; locators now: {listed['locators']}")
-        if action == "set" and abs(r["landed_bar"] - r["asked_bar"]) > 1e-3:
-            listed["warning"] = (f"Live placed '{name}' at bar {r['landed_bar']:g}, not {r['asked_bar']:g} "
-                                 "(Live snaps new locators; the locator is named where it landed)")
-        return out(listed)
+        return out(run(lambda: live.locators(action, bar=bar, name=name, locator=locator)))
 
     @mcp.tool(annotations=_read("Search Live's browser"))
     def live_browser_find(ctx: Context, name: str = "", contains: str = "", roots: list[str] | None = None,
@@ -440,16 +433,7 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
           live_load("PERC", "/Users/me/Splice/perc_loop_126.wav", scene="DROP 1", clip={"pitch_coarse": -2, "warping": True})
           live_load("VOX", "/Users/me/Stems/vox_chop.wav", bar=97, clip={"name": "Vox chop"})
         """
-        before = live_memory.live_memory()
-        try:
-            result = call("live_load", track=track, item=item, scene=scene, bar=bar, clip=clip)
-        except Exception as e:
-            stop = live_memory.runaway(before)
-            raise ToolError(f"{stop} ({e})" if stop else str(e)) from e
-        stop = live_memory.runaway(before)
-        if stop:
-            raise ToolError(stop)
-        return out(result)
+        return out(run(lambda: live.load(track, item, scene=scene, bar=bar, clip=clip)))
 
     @mcp.tool(annotations=_write("Draw automation into a Session clip", destructive=True, idempotent=True))
     def live_clip_envelope(ctx: Context, target: str, scene: str | int, points: list[list[float | str]],
@@ -547,9 +531,7 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
 
           live_automate([{"target": "PAD / Utility / Output", "points": [[41, "-inf dB"], [57, "-4 dB"]]}], saved=True)
         """
-        if saved:
-            return saved_set(lambda S, conn: S.patch(conn, lanes, open_it=open_set))
-        return out(call("automate", lanes=lanes))
+        return out(run(lambda: live.automate(lanes, saved=saved, open_set=open_set)))
 
     @mcp.tool(annotations=_read("Read arrangement automation"))
     def live_automation(ctx: Context, target: str | None = None, plan: list[Lane] | None = None) -> str:
@@ -569,9 +551,7 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
           live_automation(plan=[{"target": "KICK / Auto Filter / Frequency", "points": [[47.99, "20 Hz"], [48, "150 Hz"]]}])
             -> {"off": ["KICK / Auto Filter / Frequency: the step at bar 48 lands 0.045 bars late, at 48.040"]}
         """
-        if plan:
-            return saved_set(lambda S, conn: S.steps(conn, plan))
-        return saved_set(lambda S, conn: S.lanes(conn, target))
+        return out(run(lambda: live.automation(target, plan=plan)))
 
     @mcp.tool(annotations=_read("Automation recording progress"))
     def live_automate_status(ctx: Context) -> str:
@@ -580,7 +560,7 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
 
         Example: live_automate_status()  -> {"state": "done", ...}
         """
-        return out(call("automate_status"))
+        return out(run(live.automate_status))
 
     @mcp.tool(annotations=_write("Meter every track over bars", destructive=False, idempotent=True))
     def live_meters(ctx: Context, bars: str, tracks: list[str] | None = None, follow: bool = False,
@@ -603,10 +583,7 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         """
         from MCP_Server import meters as M
 
-        try:
-            s = M.analyse(M.run(get_ableton_connection(), bars, follow=follow, tracks=tracks), tracks, kick)
-        except M.MetersError as e:
-            raise ToolError(str(e)) from e
+        s = run(lambda: live.meters(bars, tracks=tracks, follow=follow, kick=kick))
         return out(M.concise(s) if response_format == "concise" else s)
 
     @mcp.tool(annotations=_write("Anything else in Live's object model", destructive=True, idempotent=False))
@@ -631,20 +608,8 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
           live_lom("call", path="tracks[BASS MID].delete_device", args=[2])
           live_lom("batch", ops=[{"op": "call", "path": "undo"}, {"op": "get", "path": "tracks[PAD].devices.name"}])
         """
-        if op == "batch":
-            if not ops:
-                raise ToolError("batch needs ops")
-            return out(call("lom_batch", ops=ops, continue_on_error=continue_on_error))
-        if not path:
-            raise ToolError(f"{op} needs path")
-        if op == "get":
-            return out(call("lom_get", path=path, fields=fields))
-        if op == "set":
-            if value is None and not value_path:
-                raise ToolError("set needs value (or value_path to assign another object)")
-            body = {"path": path, **({"value_path": value_path} if value_path else {"value": value})}
-            return out(call("lom_set", **body))
-        return out(call("lom_call", path=path, args=args or []))
+        return out(run(lambda: live.lom(op, path=path, value=value, value_path=value_path, args=args, fields=fields,
+                                        ops=ops, continue_on_error=continue_on_error)))
 
     @mcp.tool(annotations=_write("Reload the Remote Script handlers", destructive=False, idempotent=True))
     def live_reload_handlers(ctx: Context) -> str:
