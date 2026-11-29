@@ -14,7 +14,7 @@ import os
 import re
 import time
 
-from . import lom, params
+from . import lom, params, policy
 from .browser import select_track
 
 
@@ -131,10 +131,15 @@ def _sounds(song, clip):
 
 
 class Sound(object):
-    """What sounds where, from one read of the set: each track's clips and their notes, input, mixer and group."""
+    """What sounds where, from one read of the set: each track's clips and their notes, input, mixer and group.
 
-    def __init__(self, song):
-        self.song = song
+    With scene (its position, 0 the top one) the clips are that scene's Session clips, as if it were fired, each
+    one sounding over the bar span (0, one bar): a Session clip loops. Otherwise the arrangement's, and a track
+    playing a Session clip (playing_slot_index) is noted in session[k]: Live plays that clip on it instead of the
+    arrangement until Back to Arrangement (listen applies it)."""
+
+    def __init__(self, song, scene=None):
+        self.song, self.scene = song, scene
         ts = self.tracks = list(song.tracks)
         self.group = [_kind(t) == "group" for t in ts]
         self.parent = [next((j for j, g in enumerate(ts) if g == t.group_track), None)
@@ -142,9 +147,10 @@ class Sound(object):
         self.mute = [_on(t, "mute") for t in ts]
         self.by_solo = [_on(t, "muted_via_solo") for t in ts]
         self.soloed = [t.name for t in ts + list(song.return_tracks) if _on(t, "solo")]
-        self.spans, self.via, self.post_mixer, self.rows = [], [], [], []
+        self.spans, self.via, self.post_mixer, self.rows, self.monitor = [], [], [], [], []
         for t in ts:
             mode, src, row = _heard_input(t), None, {}
+            self.monitor.append(mode)
             if mode:
                 rt = t.input_routing_type
                 obj = getattr(rt, "attached_object", None)
@@ -162,9 +168,16 @@ class Sound(object):
                 self.post_mixer.append(False)
             self.via.append(src)
             self.rows.append(row)
-            self.spans.append([] if mode == "In" else
-                              [x for c in _clips(t) if not getattr(c, "muted", False) for x in _sounds(song, c)])
+            self.spans.append([] if mode == "In" else self._own(t))
         self.heard = [self._heard(k) for k in range(len(ts))]
+        self.session = [None if scene is not None or self.group[k] else _session(song, t) for k, t in enumerate(ts)]
+
+    def _own(self, t):
+        """Where t's own clips sound: the arrangement's, or the scene's clip over its one-bar span."""
+        if self.scene is None:
+            return [x for c in _clips(t) if not getattr(c, "muted", False) for x in _sounds(self.song, c)]
+        clip = _scene_clip(t, self.scene)
+        return [(0.0, lom.beats_per_bar(self.song))] if clip is not None and _slot_sounds(clip) else []
 
     def audible(self, k, solo=True):
         """Its mixer and every group around it let it through (and, with solo, no solo silences it)."""
@@ -175,20 +188,23 @@ class Sound(object):
             j = self.parent[j]
         return not (solo and self.by_solo[k])
 
-    def _heard(self, k, seen=()):
-        """Where track k makes sound before its mixer, in whole bars: its clips, and what its input hears."""
+    def _heard(self, k, seen=(), spans=None):
+        """Where track k makes sound before its mixer, in whole bars: its clips, and what its input hears.
+        spans: each track's own, when not self.spans (listen's, with the Session clips in)."""
+        spans = self.spans if spans is None else spans
         if k in seen:
             return []
         seen += (k,)
         n = range(len(self.tracks))
         if self.group[k]:
-            out = [x for j in n if self.parent[j] == k and not self.mute[j] for x in self._heard(j, seen)]
+            out = [x for j in n if self.parent[j] == k and not self.mute[j] for x in self._heard(j, seen, spans)]
         else:
-            out, src = list(self.spans[k]), self.via[k]
+            out, src = list(spans[k]), self.via[k]
             if src == "any":
-                out += [x for j in n if j != k and not self.group[j] and self.audible(j) for x in self._heard(j, seen)]
+                out += [x for j in n if j != k and not self.group[j] and self.audible(j)
+                        for x in self._heard(j, seen, spans)]
             elif src is not None and (not self.post_mixer[k] or self.audible(src)):
-                out += self._heard(src, seen)
+                out += self._heard(src, seen, spans)
         return _bars_of(self.song, out)
 
     def section(self, s, e):
@@ -198,12 +214,203 @@ class Sound(object):
         return ([self.tracks[k].name for k in on if not self.by_solo[k]],
                 [self.tracks[k].name for k in on if self.by_solo[k]])
 
+    def blocked(self, k):
+        """Why what track k plays does not reach the master, or None: a solo elsewhere, then its own channel (mute,
+        fader, instrument, a Utility, the output), then each channel the sound passes on the way (its group, the
+        groups around that, or the track its output goes to)."""
+        if self.by_solo[k]:
+            return "solo elsewhere: %s soloed" % ", ".join("'%s'" % n for n in self.soloed)
+        j, seen = k, set()
+        while j is not None and j not in seen:
+            seen.add(j)
+            why, nxt = self._channel(j)
+            if why:
+                t = self.tracks[j]
+                return ("track " if j == k else "group '%s' " % t.name if self.group[j]
+                        else "its output goes to '%s', which is " % t.name) + why
+            j = nxt
+        return None
+
+    def _channel(self, j):
+        """(why track j's channel lets nothing through, or None; where the sound goes next: a track's position,
+        or None for the master)."""
+        t = self.tracks[j]
+        if self.mute[j]:
+            return "muted", None
+        vol = t.mixer_device.volume
+        if vol.value <= vol.min + 1e-9:
+            return "fader at %s" % lom.shown(vol), None
+        if not self.group[j] and _kind(t) == "midi":
+            if not getattr(t, "has_audio_output", True):
+                return "with no instrument: its MIDI makes no sound (output %s)" % _route(t, "output_routing_type"), None
+            inst = next((d for d in t.devices if getattr(d, "type", 0) == INSTRUMENT), None)
+            if inst is not None and not _device_on(inst):
+                return "with its instrument '%s' off" % inst.name, None
+        for d in t.devices:
+            why = _utility_shut(d)
+            if why:
+                return "shut by %s (at the playhead: automation may move it)" % why, None
+        out = getattr(t, "output_routing_type", None)
+        name = lom.label(out) if out is not None else ""
+        if name == "Sends Only":
+            sends = ["send %s %s" % (r.name, lom.shown(x)) for r, x in zip(self.song.return_tracks, t.mixer_device.sends)
+                     if x.value > x.min + 1e-9 and not _on(r, "mute")]
+            return ("output Sends Only: only %s reach%s the master" % (", ".join(sends), "es" if len(sends) == 1 else "")
+                    if sends else "output Sends Only, and no send reaches an unmuted return"), None
+        if name == "No Output":
+            return "output No Output", None
+        if name.startswith("Ext."):
+            return "output %s: to an audio interface output, not the master" % name, None
+        obj = getattr(out, "attached_object", None)
+        if obj is not None and not obj == self.song.master_track:
+            at = next((m for m, u in enumerate(self.tracks) if u == obj), None)
+            if at is not None and at != self.parent[j]:
+                return None, at
+        return None, self.parent[j]
+
+    def listen(self, s, e):
+        """Each track in [s, e) (song beats; a scene's span when self.scene): heard [{track, volume, ...}] with
+        via, session and notes_pass where they apply; silent [{track, why}], the tracks that play there and do not
+        reach the master; idle, those that play nothing there."""
+        n, spans = len(self.tracks), list(self.spans)
+        for k, sess in enumerate(self.session):
+            if sess is not None and self.monitor[k] != "In":
+                spans[k] = [(s, e)] if sess["sounds"] else []
+        heard, silent, idle = [], [], []
+        for k in range(n):
+            if self.group[k]:
+                continue
+            t, plays = self.tracks[k], self._heard(k, spans=spans)
+            name = t.name
+            if any(a < e - 1e-9 and b > s + 1e-9 for a, b in plays):
+                why = self.blocked(k) or self._offline(k, s, e)
+                if why:
+                    silent.append({"track": name, "why": why})
+                    continue
+                row = dict({"track": name, "volume": lom.shown(t.mixer_device.volume)}, **_group(t))
+                if self.rows[k].get("plays_via"):
+                    row["via"] = self.rows[k]["plays_via"]
+                sess = self.session[k]
+                if sess is not None and self.monitor[k] != "In":
+                    row["session"] = "plays Session clip '%s' (scene %d), not the arrangement" % (
+                        sess["clip"].name, sess["slot"] + 1)
+                passes = [d.name for d in t.devices if getattr(d, "type", 0) == MIDI_EFFECT and _device_on(d)]
+                if passes and _kind(t) == "midi":
+                    row["notes_pass"] = passes
+                heard.append(row)
+                continue
+            why = self._held(k, s, e)
+            if why:
+                silent.append({"track": name, "why": why})
+            else:
+                idle.append(name)
+        return {"heard": heard, "silent": silent, "idle": idle}
+
+    def _window_clips(self, k, s, e):
+        t = self.tracks[k]
+        if self.scene is not None:
+            c = _scene_clip(t, self.scene)
+            return [c] if c is not None else []
+        return [c for c in _clips(t) if c.start_time < e - 1e-9 and c.end_time > s + 1e-9]
+
+    def _held(self, k, s, e):
+        """Why a track that would play in [s, e) plays nothing there, or None when it has nothing to play: a Session
+        clip in the arrangement's place, monitor In, a muted clip."""
+        sess, own = self.session[k], self._window_clips(k, s, e)
+        sounding = [c for c in own if not getattr(c, "muted", False)]
+        if sess is not None and self.monitor[k] != "In" and any(a < e and b > s for a, b in self.spans[k]):
+            if sess["slot"] is None:
+                return ("stopped in Session (Back to Arrangement is lit): it does not play its arrangement clips "
+                        "until Back to Arrangement")
+            return "Session clip '%s' (scene %d) overrides the arrangement, and plays nothing" % (
+                sess["clip"].name, sess["slot"] + 1)
+        if self.monitor[k] == "In" and sounding:
+            return "monitor In: it plays its input (%s), and its own clips are silenced" % self._input(k)
+        muted = [c for c in own if getattr(c, "muted", False)]
+        return "clip muted: %s" % _listed("'%s'" % c.name for c in muted) if muted else None
+
+    def _input(self, k):
+        t = self.tracks[k]
+        channel = _route(t, "input_routing_channel") or ""
+        return lom.label(t.input_routing_type) + (" / " + channel if channel else "")
+
+    def _offline(self, k, s, e):
+        """'offline media: …' when every audio clip t plays in [s, e) is missing its file (and it is not frozen)."""
+        t = self.tracks[k]
+        if self.via[k] is not None or _on(t, "is_frozen"):
+            return None
+        clips = [c for c in self._window_clips(k, s, e) if not getattr(c, "muted", False)]
+        gone = [c for c in clips if _missing(c)]
+        if gone and len(gone) == len(clips):
+            return "offline media: %s" % _listed(os.path.basename(str(c.file_path)) for c in gone)
+        return None
+
     def warning(self):
         if not self.soloed:
             return None
         quiet = sum(1 for k in range(len(self.tracks)) if self.by_solo[k] and not self.group[k])
         return ("SOLO IS ON: %s soloed, so %d other tracks are silent. Playback, bounces and recordings hear only "
                 "what is soloed; unsolo before recording." % (", ".join("'%s'" % n for n in self.soloed), quiet))
+
+
+def _device_on(d):
+    on = next((x for x in d.parameters if x.name == "Device On"), None)
+    return on is None or bool(on.value)
+
+
+def _utility_shut(d):
+    """'Utility 'Fade' gain -inf dB' (or Mute on) for a Utility switched on that lets nothing through, else None.
+    Fades and rides go on a Utility's gain, so a fade-out can leave it at -inf where the playhead stopped."""
+    if getattr(d, "class_name", "") != "StereoGain" or not _device_on(d):
+        return None
+    for x in d.parameters:
+        if x.name == "Gain" and lom.shown(x).startswith("-inf"):
+            return "Utility '%s' gain %s" % (d.name, lom.shown(x))
+        if x.name == "Mute" and x.value:
+            return "Utility '%s' Mute on" % d.name
+    return None
+
+
+def _scene_clip(t, scene):
+    slots = list(getattr(t, "clip_slots", []))
+    if not 0 <= scene < len(slots) or not slots[scene].has_clip:
+        return None
+    return slots[scene].clip
+
+
+def _clip_notes(clip):
+    """The unmuted notes a Session clip plays (looped: its loop; else to its end marker)."""
+    end = _segments(clip, session=True)[0][1]
+    return [x for x in clip.get_notes_extended(0, 128, 0.0, end) if not getattr(x, "mute", False)]
+
+
+def _slot_sounds(clip):
+    if getattr(clip, "muted", False):
+        return False
+    return bool(_clip_notes(clip)) if getattr(clip, "is_midi_clip", False) else True
+
+
+def _missing(clip):
+    path = getattr(clip, "file_path", None) if getattr(clip, "is_audio_clip", False) else None
+    return bool(path) and not os.path.exists(str(path))
+
+
+def _session(song, t):
+    """{slot, clip, sounds} when t plays a Session clip, not the arrangement (Live's playing_slot_index; the clip
+    plays on, looped, until Back to Arrangement); slot None when t was stopped in Session (playing_slot_index -2,
+    the Clip Stop slot, while Back to Arrangement is lit). None when it follows the arrangement."""
+    i = getattr(t, "playing_slot_index", -1)
+    if i >= 0:
+        clip = _scene_clip(t, i)
+        if clip is not None:
+            return {"slot": i, "clip": clip, "sounds": _slot_sounds(clip)}
+    if i == -2 and getattr(song, "back_to_arranger", False):
+        return {"slot": None, "clip": None, "sounds": False}
+    return None
+
+
+def _group(t):
+    return {"group": t.group_track.name} if getattr(t, "is_grouped", False) else {}
 
 
 # --- the audit: what in the set trips the work up, before any work ---------------------------
@@ -218,6 +425,7 @@ SHORT_BEATS = 0.25    # an arrangement clip shorter than a 16th is all but silen
 TEMP_TRACK = re.compile(r"^(REC|CAND|BUILD LOOP)\b|\bCAND$")   # live_record's REC, candidates' CAND / KICK CAND
 TEMP_SCENE = re.compile(r"^CANDIDATES\b")
 INSTRUMENT = 1        # Live's DeviceType.instrument: Simpler, Sampler, Drum and Instrument Racks, plug-in instruments
+MIDI_EFFECT = 4       # DeviceType.midi_effect: Chord, Pitch, Scale, Arpeggiator change the notes before the instrument
 SIDECHAIN_ON = ("S/C On", "Sidechain On")
 
 
@@ -252,6 +460,9 @@ def _issues(song, sound):
              for t in ts for c in _clips(t) if c.end_time - c.start_time < SHORT_BEATS]
     if short:
         out.append(("short clips", "clips under a 16th, all but silent: " + _listed(short)))
+    grid = _grid(song, ts)
+    if grid:
+        out.append(("grid", "clips off the 16th grid, overlapping or with a dropout (flams and gaps): " + _listed(grid)))
     cues = dict((c.name.strip().upper(), c.time) for c in song.cue_points)
     if "END" in cues:
         past = ["%s to %s" % (t.name, _last_bar(song, max(c.end_time for c in _clips(t))))
@@ -278,6 +489,49 @@ def _issues(song, sound):
     if seats:
         out.append(("unused seats", "an instrument loaded, no clip in the arrangement (use the seat before adding a "
                     "track): " + _listed(seats)))
+    return out
+
+
+GRID_BEATS = 0.25     # the 16th grid: an edge off it flams against the kick
+GRID_SLACK = 1e-3     # beats: Live keeps clip times at about float precision
+
+
+def _sections(song):
+    """The locator sections as [(start, name)], START first when no locator sits at the song's start."""
+    cues = sorted((c.time, c.name) for c in song.cue_points)
+    if not cues or cues[0][0] > 0:
+        cues.insert(0, (0.0, "START"))
+    return cues
+
+
+def _section_at(sections, beat):
+    return max(k for k, (s, _) in enumerate(sections) if s <= beat + GRID_SLACK)
+
+
+def _grid(song, ts):
+    """Per track, only the problems: a MIDI clip or a looped audio clip starting or ending off the 16th grid, clips
+    overlapping, and a gap under a bar between two clips inside one section. Flams and dropouts from to_arrangement
+    and hand moves were found late in the polish run (roadmap W1.14). An audio clip that does not loop is left out:
+    a vocal is cut in its breaths, off the grid on purpose. Clips under a 16th are the short clips check's."""
+    bpb, sections, out = lom.beats_per_bar(song), _sections(song), []
+    off = lambda x: abs(x / GRID_BEATS - round(x / GRID_BEATS)) * GRID_BEATS > GRID_SLACK
+    for t in ts:
+        clips = sorted((c for c in _clips(t) if c.end_time - c.start_time >= SHORT_BEATS), key=lambda c: c.start_time)
+        for c in clips:
+            if getattr(c, "is_midi_clip", False) or getattr(c, "looping", False):
+                edges = [w for w, x in (("starts", c.start_time), ("ends", c.end_time)) if off(x)]
+                if edges:
+                    out.append("%s: clip '%s' at %s %s off the grid" % (
+                        t.name, c.name, lom.bars_text(song, c.start_time, c.end_time), " and ".join(edges)))
+        for a, b in zip(clips, clips[1:]):
+            if b.start_time < a.end_time - GRID_SLACK:
+                out.append("%s: clip '%s' at %s overlaps '%s' (%s)" % (
+                    t.name, b.name, _bar(song, b.start_time), a.name, lom.bars_text(song, a.start_time, a.end_time)))
+            elif GRID_SLACK < b.start_time - a.end_time < bpb - GRID_SLACK and \
+                    _section_at(sections, a.end_time) == _section_at(sections, b.start_time):
+                out.append("%s: a %g-beat gap at %s between '%s' and '%s', inside %s" % (
+                    t.name, round(b.start_time - a.end_time, 3), lom.bars_text(song, a.end_time, b.start_time),
+                    a.name, b.name, sections[_section_at(sections, a.end_time)][1]))
     return out
 
 
@@ -313,7 +567,8 @@ def _sidechains(song):
 
 
 def audit(song, p, ctrl):
-    """What in the set trips the work up, read-only: duplicate track names, clips under a 16th, clips past the END
+    """What in the set trips the work up, read-only: duplicate track names, clips under a 16th, clips off the 16th
+    grid, overlapping or with a dropout under a bar inside a section (see _grid), clips past the END
     locator and missing START / END, REC / CAND / BUILD LOOP tracks and CANDIDATES scenes, solo and mute,
     instruments loaded on tracks with no clip, and the sidechain map."""
     return {"issues": [{"check": c, "text": text} for c, text in _issues(song, Sound(song))],
@@ -345,9 +600,7 @@ def overview(song, p, ctrl):
             row["sends"] = _sends(song, t)
         tracks.append(dict((key, v) for key, v in row.items() if v or not concise))
     end = max([c.end_time for t in sound.tracks for c in _clips(t)] or [lom.beats_per_bar(song)])
-    cues = sorted((c.time, c.name) for c in song.cue_points)
-    if not cues or cues[0][0] > 0:
-        cues.insert(0, (0.0, "START"))
+    cues = _sections(song)
     sections = []
     for k, (s, name) in enumerate(cues):
         e = cues[k + 1][0] if k + 1 < len(cues) else max(end, s + lom.beats_per_bar(song))
@@ -357,6 +610,8 @@ def overview(song, p, ctrl):
     head = {"warning": sound.warning(), "soloed": sound.soloed} if sound.soloed else {}
     found = [text for c, text in _issues(song, sound) if c != "solo"]  # the warning above says the solo
     head.update({"audit": found} if found else {})
+    head.update({"scale": _scale(song)} if _scale(song) else {})  # Live 12's song scale, next to the tempo
+    head["heard"] = _heard_line(song, sound)
     return dict(head, **{
         "tempo": song.tempo,
         "signature": "%d/%d" % (song.signature_numerator, song.signature_denominator),
@@ -368,6 +623,96 @@ def overview(song, p, ctrl):
         "master": {"volume": lom.shown(song.master_track.mixer_device.volume),
                    "devices": [d.name for d in song.master_track.devices]},
     })
+
+
+# --- heard: what reaches the master ---------------------------------------------------------
+#
+# "In the set" is not "heard". The CLAP stayed muted through four A/B rounds, the Stank Face demo went up with
+# the stab and the vocal muted, and on 29.11.2026 an arrangement was built with the vocals muted: the mute was
+# only a flag in a list. live_heard says, per track, heard or not and why not, for the bar at the playhead, any
+# bars, or a Session scene as if it were fired. One model with the overview's sections (Sound).
+
+def _now(song):
+    """The bar the playhead is in, as [start, end) beats."""
+    bpb = lom.beats_per_bar(song)
+    s = math.floor(song.current_song_time / bpb + 1e-6) * bpb
+    return s, s + bpb
+
+
+def _heard_warnings(song, sound):
+    out = [sound.warning()] if sound.soloed else []
+    vol = song.master_track.mixer_device.volume
+    if vol.value <= vol.min + 1e-9:
+        out.append("The master's fader is at %s: nothing reaches the speakers" % lom.shown(vol))
+    if sound.scene is None and getattr(song, "back_to_arranger", False):
+        named = [t.name for t, x in zip(sound.tracks, sound.session) if x is not None]
+        out.append("Back to Arrangement is lit: tracks that played or were stopped in Session do not follow the "
+                   "arrangement%s; Live's API names only those playing a Session clip now. Press Back to Arrangement "
+                   "before a take or an A/B" % (" (%s)" % _listed(named) if named else ""))
+    return out
+
+
+def _heard_line(song, sound):
+    """The overview's one line: what reaches the master in the bar at the playhead."""
+    s, e = _now(song)
+    h = sound.listen(s, e)
+    n = len(h["heard"])
+    text = "bar %d (the playhead): %d track%s reach%s the master" % (
+        round(lom.bar_of(song, s)), n, "" if n == 1 else "s", "es" if n == 1 else "")
+    if h["silent"]:
+        text += "; %d play%s there and %s not heard: %s" % (
+            len(h["silent"]), "s" if len(h["silent"]) == 1 else "", "is" if len(h["silent"]) == 1 else "are",
+            _listed("%s (%s)" % (r["track"], r["why"]) for r in h["silent"]))
+    session = [r["track"] for r in h["heard"] if r.get("session")]
+    if session:
+        text += "; %s play%s a Session clip, not the arrangement" % (_listed(session), "s" if len(session) == 1 else "")
+    return text + ". live_heard says it for any bars or a scene"
+
+
+def heard(song, p, ctrl):
+    """What reaches the master: for the bar at the playhead (no bars, no scene), for bars ("49-64"), or for a
+    Session scene as if it were fired (scene, its name or number). heard: [{track, volume, group?, via?, session?,
+    notes_pass?}] (via: the track it plays through its input; session: the Session clip it plays instead of the
+    arrangement; notes_pass: the MIDI effects its notes pass before the instrument). silent: [{track, why}], the
+    tracks that play there and are not heard, each with why: its mute, a group's, a solo elsewhere, a fader at
+    -inf, its instrument off, a Utility shut, its output (Sends Only, No Output, Ext. Out), a muted clip, monitor
+    In over its clips, offline media, a Session clip or a stop in Session in the arrangement's place. idle: the
+    tracks with nothing to play there. tracks narrows the answer (a group brings its tracks)."""
+    if p.get("bars") is not None and p.get("scene") is not None:
+        raise ValueError("give bars (the arrangement) or scene (a Session scene), not both")
+    if p.get("scene") is not None:
+        sc = lom.scene(song, p["scene"])
+        k = list(song.scenes).index(sc)
+        sound, (s, e) = Sound(song, scene=k), (0.0, lom.beats_per_bar(song))
+        where = "scene %d '%s', as if it were fired" % (k + 1, sc.name)
+    else:
+        sound = Sound(song)
+        if p.get("bars") is not None:
+            s, e = lom.parse_bars(song, p["bars"])
+            where = "bars %s" % lom.bars_text(song, s, e)
+        else:
+            s, e = _now(song)
+            where = "bar %d, where the playhead is (%s)" % (round(lom.bar_of(song, s)),
+                                                           "playing" if song.is_playing else "stopped")
+    out = sound.listen(s, e)
+    if p.get("tracks"):
+        want = set()
+        for name in p["tracks"]:
+            t = lom.track(song, name)
+            k = next((j for j, u in enumerate(sound.tracks) if u == t), None)
+            if k is None:
+                raise ValueError("'%s' is a return or the master; live_heard answers for tracks" % name)
+            for j in range(len(sound.tracks)):
+                g = j
+                while g is not None and g != k:
+                    g = sound.parent[g]
+                if g == k:
+                    want.add(sound.tracks[j].name)
+        out = {"heard": [r for r in out["heard"] if r["track"] in want],
+               "silent": [r for r in out["silent"] if r["track"] in want],
+               "idle": [n for n in out["idle"] if n in want]}
+    warnings = _heard_warnings(song, sound)
+    return dict(dict({"where": where}, **({"warnings": warnings} if warnings else {})), **out)
 
 
 def _device(dev, concise):
@@ -387,13 +732,14 @@ def track(song, p, ctrl):
     """One track in depth: mixer, sends, routing, every device with every parameter as shown, clips.
     p["track"] may go down to one device: 'SERUM BASS / Saturator'."""
     concise = _concise(p)
-    tg = lom.target(song, p["track"])
+    tg = lom.target(song, p["track"], read=True)
     if tg.param is not None or tg.setting:
         raise ValueError("'%s' is a setting; live_track reads a track or a device on it" % p["track"])
     t = tg.track
+    named = {"resolved_as": tg.resolved} if tg.resolved else {}
     if tg.device is not None:
-        return {"track": t.name, "device": _device(tg.device, concise)}
-    out = {"name": t.name, "kind": _kind(t)}
+        return dict({"track": t.name, "device": _device(tg.device, concise)}, **named)
+    out = dict({"name": t.name, "kind": _kind(t)}, **named)
     if getattr(t, "is_grouped", False):
         out["group"] = t.group_track.name
     out["flags"] = _flags(t)
@@ -416,32 +762,62 @@ class _Named(object):
         self.name = name
 
 
-def _prepare(song, change, earlier):
-    """Check one change without applying it: (before, apply, undo, after).
+def _prepare(song, change, earlier, override=False):
+    """Check one change without applying it: (before, apply, undo, after, extra).
 
     ``earlier`` holds the (track, setting) pairs earlier changes in the same call set (tracks compared
     with ==: Live hands out a new wrapper for the same track on every read, so id() differs): a
     routing channel after its routing type is looked up when it is applied, among the
     channels the new type offers.
+
+    ``extra`` is what the reply adds to the change: resolved_as (a name matched forgivingly, lom.target) and
+    notes (a value clamped to the end of its range, an automation overridden).
+
+    A parameter with automation (automation_state 1) is refused unless override (the call's or the change's):
+    setting it silently stops its lane, which then plays the knob, not the automation (W1.10; saved_set and
+    dj produce ab already guarded this). The value "re-enable" makes an overridden parameter follow its lane again.
     """
     if not isinstance(change, dict) or "target" not in change or "value" not in change:
         raise ValueError("each change is {\"target\": \"Track / Device / Param\", \"value\": \"110 Hz\"}")
     text, value = change["target"], change["value"]
     tg = lom.target(song, text)
     t = tg.track
+    extra = {"resolved_as": list(tg.resolved)} if tg.resolved else {}
+    notes = []
     if tg.param is not None or tg.device is not None:
         prm = tg.param
         if prm is None:
             prm = next((x for x in tg.device.parameters if x.name == "Device On"), None)
             if prm is None:
                 raise ValueError("'%s' is a device; set one of its parameters, or switch it with on/off" % text)
-            value = 1.0 if lom.to_bool(value, text) else 0.0
+            if not (isinstance(value, str) and value.strip().lower() == "re-enable"):
+                value = 1.0 if lom.to_bool(value, text) else 0.0
         if not getattr(prm, "is_enabled", True):
             raise ValueError("'%s' cannot be changed now: Live has it disabled (a macro or another control holds it)"
                              % text)
-        raw, old = params.resolve_value(prm, value), prm.value
+        state, old = getattr(prm, "automation_state", 0), prm.value
+        if isinstance(value, str) and value.strip().lower() == "re-enable":
+            if not state:
+                raise ValueError("'%s' has no automation to re-enable" % text)
+            extra["notes"] = ["follows its automation again" if state == 2 else "already followed its automation"]
+            return (lom.shown(prm), prm.re_enable_automation, lambda: setattr(prm, "value", old),
+                    lambda: lom.shown(prm), extra)
+        if state == 1:
+            if not (override or change.get("override")):
+                raise ValueError("'%s' has automation: setting it stops the lane, and Live then plays the knob instead. "
+                                 "Change the automation (live_automate), or pass override=true to set it anyway; the "
+                                 "value \"re-enable\" puts the lane back afterwards" % text)
+            notes.append("overrides its automation: the lane stops until the value \"re-enable\" (or Live's "
+                         "Re-Enable Automation)")
+        elif state == 2:
+            notes.append("its automation was already overridden; the value \"re-enable\" makes it follow the lane again")
+        raw, clamped = params.resolve_clamped(prm, value)
+        if clamped:
+            notes.insert(0, clamped)
+        if notes:
+            extra["notes"] = notes
         return (lom.shown(prm), lambda: setattr(prm, "value", raw), lambda: setattr(prm, "value", old),
-                lambda: lom.shown(prm))
+                lambda: lom.shown(prm), extra)
     s = tg.setting
     if s is None:
         raise ValueError("'%s' names a track; add a device, parameter or setting (volume, pan, send A, mute, solo, "
@@ -454,28 +830,28 @@ def _prepare(song, change, earlier):
     if s in ("mute", "solo", "arm"):
         b, old = lom.to_bool(value, text), bool(getattr(t, s))
         read = lambda: "on" if getattr(t, s) else "off"
-        return (read(), lambda: setattr(t, s, b), lambda: setattr(t, s, old), read)
+        return (read(), lambda: setattr(t, s, b), lambda: setattr(t, s, old), read, extra)
     if s == "monitor":
         m = lom.MONITOR.index(lom.find([_Named(x) for x in lom.MONITOR], str(value), "monitor setting").name)
         old = t.current_monitoring_state
         read = lambda: lom.MONITOR[t.current_monitoring_state]
         return (read(), lambda: setattr(t, "current_monitoring_state", m),
-                lambda: setattr(t, "current_monitoring_state", old), read)
+                lambda: setattr(t, "current_monitoring_state", old), read, extra)
     attr = lom.ROUTING[s]
     pick = lambda: lom.find(getattr(t, "available_%ss" % attr), str(value), "%s option" % s, " of '%s'" % t.name)
     later = s.endswith(" channel") and any(tr == t and st == s.split()[0] for tr, st in earlier)
     option = None if later else pick()
     old = getattr(t, attr)
     read = lambda: _route(t, attr)
-    return (_route(t, attr), lambda: setattr(t, attr, option or pick()), lambda: setattr(t, attr, old), read)
+    return (_route(t, attr), lambda: setattr(t, attr, option or pick()), lambda: setattr(t, attr, old), read, extra)
 
 
-def check_changes(song, changes):
+def check_changes(song, changes, override=False):
     """live_set's changes, checked and not applied: "target: before -> value", or the problem with each."""
     out, errors, earlier = [], [], []
     for k, change in enumerate(changes or []):
         try:
-            before = _prepare(song, change, earlier)[0]
+            before = _prepare(song, change, earlier, override)[0]
             tg = lom.target(song, change["target"])
             earlier.append((tg.track, tg.setting))
             out.append("%s: %s -> %s" % (change["target"], before, change["value"]))
@@ -490,11 +866,12 @@ def check_changes(song, changes):
 
 def set_values(song, p, ctrl):
     """Apply every change or none. Each target and value is checked before the first is set; if Live
-    still refuses one, the changes already made are put back from their recorded before-values."""
+    still refuses one, the changes already made are put back from their recorded before-values.
+    override=true (or "override": true on one change) sets automated parameters too (see _prepare)."""
     prepared, errors, earlier = [], [], []
     for k, change in enumerate(p.get("changes") or []):
         try:
-            prepared.append((change["target"], _prepare(song, change, earlier)))
+            prepared.append((change["target"], _prepare(song, change, earlier, p.get("override"))))
             tg = lom.target(song, change["target"])
             earlier.append((tg.track, tg.setting))
         except Exception as e:
@@ -504,7 +881,7 @@ def set_values(song, p, ctrl):
     if not prepared:
         raise ValueError("changes is empty")
     out, undo = [], []
-    for k, (text, (before, apply, back, after)) in enumerate(prepared):
+    for k, (text, (before, apply, back, after, extra)) in enumerate(prepared):
         try:
             apply()
         except Exception as e:
@@ -516,7 +893,7 @@ def set_values(song, p, ctrl):
             raise RuntimeError("change %d (%s) failed in Live: %s. The %d change(s) before it were put back"
                                % (k + 1, text, e, len(undo)))
         undo.append(back)
-        out.append({"target": text, "before": before, "after": after()})
+        out.append(dict({"target": text, "before": before, "after": after()}, **extra))
     return {"changed": out}
 
 
@@ -726,17 +1103,30 @@ def write_notes(song, p, ctrl):
 
 # --- clips, scenes, tracks, transport, locators --------------------------------------------
 
-CLIP_ACTIONS = ("duplicate", "move", "delete", "mute", "unmute", "rename", "groove", "to_arrangement")
+CLIP_ACTIONS = ("duplicate", "move", "delete", "mute", "unmute", "rename", "groove", "to_arrangement", "set")
+
+
+def _occupied(song, tracks, start, end, moving=()):
+    """'TRACK: 'clip' 49-52' for each arrangement clip on tracks that overlaps [start, end), the clips being
+    moved left out: what a copy there would overwrite (Live trims or replaces them without a word)."""
+    return ["%s: '%s' %s" % (t.name, c.name, lom.bars_text(song, c.start_time, c.end_time))
+            for t in tracks for c in _clips(t) if c.start_time < end - 1e-6 and c.end_time > start + 1e-6
+            and not any(c == m for m in moving)]
 
 
 def clips(song, p, ctrl):
-    """Act on arrangement clips that start in `bars`, or on the session clips in `scene`, on one
-    track or every track: duplicate | move | delete | mute | unmute | rename | groove | to_arrangement.
+    """Act on arrangement clips that start in `bars` (overlap=true: that overlap them), or on the session clips
+    in `scene`, on one track or every track: duplicate | move | delete | mute | unmute | rename | groove |
+    to_arrangement | set.
 
     groove gives each clip the groove pool's `groove` ("none" takes it off); if Live refuses one clip,
     the clips before it get their old groove back. to_arrangement fills the arrangement `bars` with
     the scene's clips, each repeated back to back at its own length; a copy that would run past the
-    bars is left out and reported.
+    bars is left out and reported; muted tracks are skipped (skip_muted=false copies them too), and clear=true
+    deletes the clips lying inside the bars first. duplicate, move and to_arrangement refuse to copy over
+    clips already there, naming them, unless overwrite=true (29.11.2026: silent overwrites). set changes the
+    properties in `clip` (see _clip_plan) on every chosen clip and reads them back. ok_if_empty=true answers
+    an empty choice with no clips instead of an error (8 deletes wrapped in try/except on 29.11.2026).
     """
     action = p.get("action")
     if action not in CLIP_ACTIONS:
@@ -744,38 +1134,79 @@ def clips(song, p, ctrl):
     tracks = [lom.track(song, p["track"])] if p.get("track") else list(song.tracks)
     where = "'%s'" % p["track"] if p.get("track") else "any track"
     session = p.get("scene") is not None
+    overlap = bool(p.get("overlap"))
     if action in ("duplicate", "move") and session:
         raise ValueError("%s works on arrangement clips (give bars); to put session clips in the arrangement use "
                          "to_arrangement" % action)
+    if action in ("duplicate", "move") and overlap:
+        raise ValueError("%s copies the clips that start in bars; overlap does not go with it" % action)
     if action == "to_arrangement" and not (session and p.get("bars")):
         raise ValueError("to_arrangement fills arrangement bars with a scene's clips: give scene and bars, "
                          "e.g. scene=\"DROP 1\", bars=\"89-112\"")
     if action == "rename" and not p.get("name"):
         raise ValueError("rename needs name")
+    if action == "set" and not (isinstance(p.get("clip"), dict) and p["clip"]):
+        raise ValueError("set needs clip: the properties to change, e.g. {\"gain\": \"-3 dB\", \"loop\": \"1-4\"}")
     if action == "groove":
         if not p.get("groove"):
             raise ValueError("groove needs groove: a name from the set's groove pool, or \"none\" to take it off")
         groove = None if p["groove"].strip().lower() == "none" else lom.find(
             song.groove_pool.grooves, p["groove"], "groove", " in the groove pool")
+    skipped = []
+    if action == "to_arrangement" and p.get("skip_muted", True):
+        skipped = [t.name for t in tracks if _on(t, "mute")]
+        tracks = [t for t in tracks if not _on(t, "mute")]
     if session:
         sc = lom.scene(song, p["scene"])
         number = list(song.scenes).index(sc) + 1
         slots = [(t, list(t.clip_slots)[number - 1]) for t in tracks]
         chosen = [(t, s.clip, s) for t, s in slots if s.has_clip]
+        selected = {"scene": number}
         if not chosen:
-            raise LookupError("no session clip in scene %d on %s" % (number, where))
+            if p.get("ok_if_empty"):
+                return dict({"action": action, "clips": [], "none": "no session clip in scene %d on %s" % (number, where)},
+                            **({"skipped_muted": skipped} if skipped else {}))
+            raise LookupError("no session clip in scene %d on %s%s" % (
+                number, where, " (muted tracks skipped: %s)" % _listed(skipped) if skipped else ""))
         before = [{"track": t.name, "name": c.name, "scene": number} for t, c, _ in chosen]
     else:
         if not p.get("bars"):
             raise ValueError("%s needs bars (arrangement clips) or scene (session clips)" % action)
         start, end = lom.parse_bars(song, p["bars"])
-        chosen = [(t, c, None) for t in tracks for c in _clips(t) if start - 1e-6 <= c.start_time < end - 1e-6]
+        span_text = lom.bars_text(song, start, end)
+        if overlap:
+            chosen = [(t, c, None) for t in tracks for c in _clips(t) if c.start_time < end - 1e-6 and c.end_time > start + 1e-6]
+        else:
+            chosen = [(t, c, None) for t in tracks for c in _clips(t) if start - 1e-6 <= c.start_time < end - 1e-6]
+        selected = {"selected": ("clips that overlap bars %s" if overlap else "clips that start in bars %s") % span_text}
         if not chosen:
-            raise LookupError("no clip starts in bars %s on %s" % (lom.bars_text(song, start, end), where))
+            why = "no clip %s bars %s on %s" % ("overlaps" if overlap else "starts in", span_text, where)
+            if p.get("ok_if_empty"):
+                return dict({"action": action, "clips": [], "none": why}, **selected)
+            raise LookupError(why)
         before = [{"track": t.name, "name": c.name, "bars": lom.bars_text(song, c.start_time, c.end_time)}
                   for t, c, _ in chosen]
+    if action == "set":
+        return _set_clips(song, chosen, before, p["clip"], session, selected)
     if action == "to_arrangement":
         start, end = lom.parse_bars(song, p["bars"])
+        targets = [t for t, _, _ in chosen]  # one session clip per track
+        inside = [(t, c) for t in targets for c in _clips(t) if c.start_time >= start - 1e-6 and c.end_time <= end + 1e-6]
+        if p.get("clear"):
+            crossing = [x for x in _occupied(song, targets, start, end, [c for _, c in inside])]
+            if crossing and not p.get("overwrite"):
+                raise ValueError("clear deletes only clips inside bars %s; these cross its edges: %s. Move or cut them, "
+                                 "or pass overwrite=true to copy over them" % (lom.bars_text(song, start, end),
+                                                                               _listed(crossing)))
+            cleared = ["%s: '%s' %s" % (t.name, c.name, lom.bars_text(song, c.start_time, c.end_time)) for t, c in inside]
+            for t, c in inside:
+                t.delete_clip(c)
+        else:
+            cleared = []
+            busy = _occupied(song, targets, start, end)
+            if busy and not p.get("overwrite"):
+                raise ValueError("bars %s already hold clips: %s. clear=true deletes those inside the bars first, "
+                                 "overwrite=true copies over them" % (lom.bars_text(song, start, end), _listed(busy)))
         left = []
         for t, c, _ in chosen:
             at = start
@@ -786,7 +1217,8 @@ def clips(song, p, ctrl):
                 left.append({"track": t.name, "name": c.name, "bars": lom.bars_text(song, at, end),
                              "why": "a %g-beat clip does not fit" % c.length})
         return dict({"action": action, "clips": before, "to": lom.bars_text(song, start, end)},
-                    **({"left_empty": left} if left else {}))
+                    **dict(({"left_empty": left} if left else {}), **dict(({"cleared": cleared} if cleared else {}),
+                                                                          **({"skipped_muted": skipped} if skipped else {}))))
     if action in ("duplicate", "move"):
         if p.get("to_bar") is None:
             raise ValueError("%s needs to_bar" % action)
@@ -796,13 +1228,22 @@ def clips(song, p, ctrl):
         span = end - start
         if action == "move" and (times != 1 or to < end and to + span > start):
             raise ValueError("move goes once, to bars that do not overlap the clips' own")
+        targets = []
+        for t, _, _ in chosen:  # each track once (Live hands out a new wrapper per read: compare with ==)
+            if not any(t == u for u in targets):
+                targets.append(t)
+        busy = _occupied(song, targets, to, to + times * span, [c for _, c, _ in chosen])
+        if busy and not p.get("overwrite"):
+            raise ValueError("bars %s already hold clips: %s. Nothing was copied; pass overwrite=true to copy over "
+                             "them" % (lom.bars_text(song, to, to + times * span), _listed(busy)))
         for k in range(times):
             for t, c, _ in chosen:
                 t.duplicate_clip_to_arrangement(c, to + k * span + (c.start_time - start))
         if action == "move":
             for t, c, _ in chosen:
                 t.delete_clip(c)
-        return {"action": action, "clips": before, "to": lom.bars_text(song, to, to + times * span), "times": times}
+        return dict({"action": action, "clips": before, "to": lom.bars_text(song, to, to + times * span), "times": times},
+                    **({"overwrote": busy} if busy else {}))
     if action == "groove":
         was = [c.groove for _, c, _ in chosen]
         for k, (t, c, _) in enumerate(chosen):
@@ -826,6 +1267,187 @@ def clips(song, p, ctrl):
         return {"action": action, "clips": before}
     return {"action": action, "clips": [dict(row, name=c.name, **({"muted": bool(c.muted)} if action != "rename" else {}))
                                         for row, (t, c, _) in zip(before, chosen)]}
+
+
+# --- clip properties by name and bar (W1.11) ---------------------------------------------------
+#
+# Clip gain, warp and pitch took unguarded lom paths ("tracks[VOX].arrangement_clips[@97].gain" = 0.38), and on
+# 26.11.2026 cuts were reported done that Live did not play. So: properties by their shown values, all checked on
+# every clip before the first is set, put back if Live refuses one, and every clip read back.
+
+WARP_MODES = ["Beats", "Tones", "Texture", "Re-Pitch", "Complex", "REX", "Complex Pro"]
+LAUNCH_MODES = ["Trigger", "Gate", "Toggle", "Repeat"]
+CLIP_KEYS = ("name", "gain", "pitch", "pitch_fine", "warp", "warp_mode", "loop", "markers", "launch_mode", "legato")
+_AUDIO_ONLY = ("gain", "pitch", "pitch_fine", "warp", "warp_mode")
+_SNAPSHOT = ("name", "gain", "pitch_coarse", "pitch_fine", "warping", "warp_mode", "looping", "loop_start", "loop_end",
+             "start_marker", "end_marker", "launch_mode", "legato")
+
+
+def _clip_bars(song, text, what):
+    """'1-4' in the clip's own bars (bar 1 is the clip's beat 0, as Live's clip ruler shows) -> [from, to) beats."""
+    try:
+        return lom.parse_bars(song, text)
+    except ValueError:
+        raise ValueError("%s takes the clip's own bars, e.g. \"1-4\" (bar 1 is the clip's start), not '%s'" % (what, text))
+
+
+def _set_pair(clip, first, second, a, b):
+    """Set a start/end pair in the order Live accepts: the end first when the new start is past the old end."""
+    if a >= getattr(clip, second) - 1e-9:
+        setattr(clip, second, b)
+        setattr(clip, first, a)
+    else:
+        setattr(clip, first, a)
+        setattr(clip, second, b)
+
+
+def _clip_gain(clip, value):
+    """Clip gain by what Live shows ("-3 dB"): Live gives no str_for_value for a clip's gain, only the display of
+    the gain it holds, so the raw value is found by setting it and reading gain_display_string (bisection)."""
+    if not isinstance(value, str):
+        v = float(value)
+        if not 0.0 <= v <= 1.0:
+            raise ValueError("gain %g is outside 0..1 (raw); pass the shown value, e.g. \"-3 dB\"" % v)
+        clip.gain = v
+        return
+    want = params.display_number(value)
+    lo, hi = 0.0, 1.0
+    shown = lambda raw: (setattr(clip, "gain", raw), params.display_number(str(clip.gain_display_string)))[1]
+    at_lo, at_hi = shown(lo), shown(hi)
+    if want <= at_lo:
+        clip.gain = lo
+        return
+    if want >= at_hi:
+        clip.gain = hi
+        return
+    for _ in range(30):
+        mid = (lo + hi) / 2.0
+        if shown(mid) < want:
+            lo = mid
+        else:
+            hi = mid
+    clip.gain = hi
+
+
+def _clip_plan(song, clip, settings):
+    """Check settings for one clip: [(key, apply)], or the problem. Keys: name; gain ("-3 dB"); pitch (semitones,
+    "+2 st") and pitch_fine (cents); warp (on/off) and warp_mode ("Complex Pro"); loop (on/off, or "1-4" in the
+    clip's bars, which also switches it on); markers ("1-8": where it starts and ends playing); launch_mode
+    (Trigger, Gate, Toggle, Repeat); legato (on/off). Audio-only keys on a MIDI clip are refused."""
+    unknown = [k for k in settings if k not in CLIP_KEYS]
+    if unknown:
+        raise ValueError("clip has no %s; it takes %s" % (", ".join("'%s'" % k for k in unknown), ", ".join(CLIP_KEYS)))
+    audio = getattr(clip, "is_audio_clip", False)
+    midi_only = [k for k in settings if k in _AUDIO_ONLY and not audio]
+    if midi_only:
+        raise ValueError("'%s' is a MIDI clip; %s belong%s to audio clips" % (
+            clip.name, ", ".join(midi_only), "" if len(midi_only) > 1 else "s"))
+    plan = []
+    for k in [x for x in CLIP_KEYS if x in settings]:
+        v = settings[k]
+        if k == "name":
+            plan.append((k, lambda v=v: setattr(clip, "name", str(v))))
+        elif k == "gain":
+            if isinstance(v, str) and params.display_number(v) is None:
+                raise ValueError("gain takes what Live shows, e.g. \"-3 dB\", not '%s'" % v)
+            plan.append((k, lambda v=v: _clip_gain(clip, v)))
+        elif k in ("pitch", "pitch_fine"):
+            n = params.display_number(v) if isinstance(v, str) else float(v)
+            most = 48 if k == "pitch" else 50
+            if n is None or n != int(n) or not -most <= n <= most:
+                raise ValueError("%s is a whole number from -%d to %d %s, not '%s'" % (
+                    k, most, most, "semitones" if k == "pitch" else "cents", v))
+            attr = "pitch_coarse" if k == "pitch" else "pitch_fine"
+            plan.append((k, lambda a=attr, n=int(n): setattr(clip, a, n)))
+        elif k in ("warp", "legato"):
+            b = lom.to_bool(v, k)
+            plan.append((k, lambda a="warping" if k == "warp" else "legato", b=b: setattr(clip, a, b)))
+        elif k == "warp_mode":
+            m = WARP_MODES.index(lom.find([_Named(x) for x in WARP_MODES], str(v), "warp mode").name)
+            offered = list(getattr(clip, "available_warp_modes", range(len(WARP_MODES))))
+            if m not in offered:
+                raise ValueError("'%s' offers the warp modes %s, not %s" % (
+                    clip.name, ", ".join(WARP_MODES[x] for x in offered if x < len(WARP_MODES)), WARP_MODES[m]))
+            plan.append((k, lambda m=m: setattr(clip, "warp_mode", m)))
+        elif k == "launch_mode":
+            m = LAUNCH_MODES.index(lom.find([_Named(x) for x in LAUNCH_MODES], str(v), "launch mode").name)
+            plan.append((k, lambda m=m: setattr(clip, "launch_mode", m)))
+        elif k == "loop":
+            if isinstance(v, bool) or str(v).strip().lower() in ("on", "off", "true", "false"):
+                b = lom.to_bool(v, "loop")
+                plan.append((k, lambda b=b: setattr(clip, "looping", b)))
+            else:
+                a, b = _clip_bars(song, v, "loop")
+                plan.append((k, lambda a=a, b=b: (setattr(clip, "looping", True),
+                                                  _set_pair(clip, "loop_start", "loop_end", a, b))))
+        elif k == "markers":
+            a, b = _clip_bars(song, v, "markers")
+            plan.append((k, lambda a=a, b=b: _set_pair(clip, "start_marker", "end_marker", a, b)))
+    return plan
+
+
+def _clip_state(song, clip, session):
+    """A clip as it now is: its properties as shown and, on the arrangement, the bars it sounds in."""
+    out = {"name": clip.name}
+    if getattr(clip, "is_audio_clip", False):
+        if hasattr(clip, "gain_display_string"):
+            out["gain"] = str(clip.gain_display_string)
+        out["pitch"] = "%+d st" % clip.pitch_coarse if clip.pitch_coarse else "0 st"
+        if getattr(clip, "pitch_fine", 0):
+            out["pitch_fine"] = "%+d ct" % clip.pitch_fine
+        out["warp"] = "on" if clip.warping else "off"
+        if hasattr(clip, "warp_mode"):
+            out["warp_mode"] = WARP_MODES[int(clip.warp_mode)] if int(clip.warp_mode) < len(WARP_MODES) else clip.warp_mode
+    clip_bars = lambda a, b: lom.bars_text(song, a, b)
+    out["loop"] = clip_bars(clip.loop_start, clip.loop_end) if getattr(clip, "looping", False) else "off"
+    out["markers"] = clip_bars(clip.start_marker, clip.end_marker)
+    if hasattr(clip, "launch_mode"):
+        out["launch_mode"] = LAUNCH_MODES[int(clip.launch_mode)]
+    if hasattr(clip, "legato"):
+        out["legato"] = "on" if clip.legato else "off"
+    if not session:
+        out["sounds"] = lom.spans_text(song, _sounds(song, clip)) or "nowhere"
+    return out
+
+
+def _set_clips(song, chosen, before, settings, session, selected):
+    """Every clip's plan first; then each clip set, its snapshot put back on all of them if Live refuses one."""
+    plans, errors = [], []
+    for (t, c, _), row in zip(chosen, before):
+        try:
+            plans.append(_clip_plan(song, c, settings))
+        except Exception as e:
+            errors.append("'%s' on '%s': %s" % (c.name, t.name, e))
+    if errors:
+        raise ValueError("nothing was changed: " + "; ".join(errors))
+    snaps = []
+    for k, ((t, c, _), plan) in enumerate(zip(chosen, plans)):
+        snaps.append(dict((a, getattr(c, a)) for a in _SNAPSHOT if hasattr(c, a)))
+        try:
+            for key, apply in plan:
+                apply()
+        except Exception as e:
+            for (_, d, _), snap in reversed(list(zip(chosen[:k + 1], snaps))):
+                _restore_clip(d, snap)
+            raise RuntimeError("'%s' on '%s' refused %s: %s. Every clip has its old settings back"
+                               % (c.name, t.name, key, e))
+    rows = [dict(row, after=_clip_state(song, c, session)) for row, (_, c, _) in zip(before, chosen)]
+    return dict({"action": "set", "clips": rows}, **selected)
+
+
+def _restore_clip(clip, snap):
+    for a, v in snap.items():
+        if a not in ("loop_start", "loop_end", "start_marker", "end_marker"):
+            try:
+                setattr(clip, a, v)
+            except Exception:
+                pass
+    for first, second in (("loop_start", "loop_end"), ("start_marker", "end_marker")):
+        if first in snap:
+            try:
+                _set_pair(clip, first, second, snap[first], snap[second])
+            except Exception:
+                pass
 
 
 def _groove_name(groove):
@@ -975,10 +1597,6 @@ def scenes(song, p, ctrl):
     return {"action": action, "scene": number, "scenes": _scenes(song)}
 
 
-def _group(t):
-    return {"group": t.group_track.name} if getattr(t, "is_grouped", False) else {}
-
-
 def tracks(song, p, ctrl):
     """create | duplicate | delete | rename tracks, by name.
 
@@ -1039,10 +1657,51 @@ def tracks(song, p, ctrl):
     raise ValueError("action is create, duplicate, delete or rename, not '%s'" % action)
 
 
+# Song.clip_trigger_quantization as Live's Launch Quantization menu lists it (LOM: 0 None … 13 1/32)
+LAUNCH_Q = ["None", "8 Bars", "4 Bars", "2 Bars", "1 Bar", "1/2", "1/2T", "1/4", "1/4T", "1/8", "1/8T", "1/16",
+            "1/16T", "1/32"]
+NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+_FLATS = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}
+COUNT_IN = ["None", "1 Bar", "2 Bars", "4 Bars"]
+
+
+def _percent(value, what, most):
+    """'40 %', '40' or 40 -> 0.4, within 0..most %."""
+    n = params.display_number(str(value)) if isinstance(value, str) else float(value)
+    if n is None or not 0 <= n <= most:
+        raise ValueError("%s is 0-%d %%, not '%s'" % (what, most, value))
+    return n / 100.0
+
+
+def _pick(options, value, what):
+    return options.index(lom.find([_Named(x) for x in options], str(value), what).name)
+
+
+def _session_tracks(song):
+    """The tracks playing (or about to play) a Session clip, not the arrangement."""
+    return [t.name for t in song.tracks if getattr(t, "playing_slot_index", -1) >= 0
+            or getattr(t, "fired_slot_index", -1) >= 0]
+
+
+def _back_to_arrangement(song):
+    """Live's Back to Arrangement: stop every Session clip now, then let every track follow the arrangement
+    again. The one place for it (preview, bounce, arrange, grmeter and live_record each set back_to_arranger by
+    hand); the record refusal said "Press Back to Arrangement first" and no tool did (critique J)."""
+    song.stop_all_clips(0)
+    song.back_to_arranger = False
+
+
 def transport(song, p, ctrl):
-    """Check every argument, then change what is given (tempo, loop_bars, loop, metronome,
-    position_bar, record, play) and report the state."""
+    """Check every argument, then change what is given (tempo, loop_bars, loop, metronome, position_bar or
+    locator, record, launch_quantization, groove_amount, swing_amount, root, scale, punch_in, punch_out,
+    count_in, back_to_arrangement, play) and report the state. Settings this Live does not have are refused
+    by name before anything changes."""
     todo = []
+
+    def has(attr, what):
+        if not hasattr(song, attr):
+            raise ValueError("%s: this Live has no %s" % (what, attr))
+
     if p.get("tempo") is not None:
         tempo = float(p["tempo"])
         if not 20 <= tempo <= 999:
@@ -1051,30 +1710,158 @@ def transport(song, p, ctrl):
     if p.get("loop_bars"):
         a, b = lom.parse_bars(song, p["loop_bars"])
         todo.append(lambda: (setattr(song, "loop_start", a), setattr(song, "loop_length", b - a)))
-    for key in ("loop", "metronome"):
+    for key in ("loop", "metronome", "punch_in", "punch_out"):
         if p.get(key) is not None:
+            has(key, key)
             v = lom.to_bool(p[key], key)
             todo.append(lambda k=key, v=v: setattr(song, k, v))
+    if p.get("position_bar") is not None and p.get("locator"):
+        raise ValueError("give position_bar or locator, not both")
+    position = None
     if p.get("position_bar") is not None:
         if float(p["position_bar"]) < 1:
             raise ValueError("position_bar is 1 or later")
-        beat = lom.beat_of(song, p["position_bar"])
+        beat, position = lom.beat_of(song, p["position_bar"]), float(p["position_bar"])
         todo.append(lambda: setattr(song, "current_song_time", beat))
+    if p.get("locator"):
+        cue = lom.find(list(song.cue_points), p["locator"], "locator")
+        if song.is_playing:
+            raise RuntimeError("Live jumps to a locator at its launch quantization while playing; stop first, or give "
+                               "position_bar")
+        position = lom.bar_of(song, cue.time)
+        todo.append(cue.jump if hasattr(cue, "jump") else lambda: setattr(song, "current_song_time", cue.time))
+    if p.get("launch_quantization") is not None:
+        has("clip_trigger_quantization", "launch_quantization")
+        q = _pick(LAUNCH_Q, p["launch_quantization"], "launch quantization")
+        todo.append(lambda: setattr(song, "clip_trigger_quantization", q))
+    for key, most in (("groove_amount", 130), ("swing_amount", 100)):
+        if p.get(key) is not None:
+            has(key, key)
+            v = _percent(p[key], key.replace("_", " "), most)
+            todo.append(lambda k=key, v=v: setattr(song, k, v))
+    if p.get("root") is not None:
+        has("root_note", "root")
+        r = str(p["root"]).strip()
+        root = _pick(NOTES, _FLATS.get(r[:1].upper() + r[1:], r), "root note")
+        todo.append(lambda: setattr(song, "root_note", root))
+    if p.get("scale") is not None:
+        has("scale_name", "scale")
+        names = list(getattr(song, "scale_names", None) or [])
+        scale = lom.find([_Named(x) for x in names], str(p["scale"]), "scale").name if names else str(p["scale"])
+        todo.append(lambda: setattr(song, "scale_name", scale))
+    if p.get("count_in") is not None:
+        has("count_in_duration", "count_in")
+        c = _pick(COUNT_IN, p["count_in"], "count-in")
+        todo.append(lambda: setattr(song, "count_in_duration", c))
     if p.get("record") is not None:
         rec = lom.to_bool(p["record"], "record")
         todo.append(lambda: setattr(song, "record_mode", rec))
+    if p.get("back_to_arrangement"):
+        todo.append(lambda: _back_to_arrangement(song))
     if p.get("play") is not None:
         play = lom.to_bool(p["play"], "play")
         todo.append(lambda: (song.start_playing if play else song.stop_playing)())
     for step in todo:
         step()
     # Live moves the playhead on its next tick, so a position just set is reported as set
-    position = float(p["position_bar"]) if p.get("position_bar") is not None else lom.bar_of(song, song.current_song_time)
-    return {"playing": bool(song.is_playing), "recording": bool(song.record_mode),
-            "position_bar": position,
-            "tempo": song.tempo, "signature": "%d/%d" % (song.signature_numerator, song.signature_denominator),
-            "loop": bool(song.loop), "loop_bars": lom.bars_text(song, song.loop_start, song.loop_start + song.loop_length),
-            "metronome": bool(song.metronome)}
+    return _transport_state(song, position)
+
+
+def _transport_state(song, position=None):
+    out = {"playing": bool(song.is_playing), "recording": bool(song.record_mode),
+           "position_bar": position if position is not None else lom.bar_of(song, song.current_song_time),
+           "tempo": song.tempo, "signature": "%d/%d" % (song.signature_numerator, song.signature_denominator),
+           "loop": bool(song.loop), "loop_bars": lom.bars_text(song, song.loop_start, song.loop_start + song.loop_length),
+           "metronome": bool(song.metronome)}
+    if hasattr(song, "clip_trigger_quantization"):
+        out["launch_quantization"] = LAUNCH_Q[int(song.clip_trigger_quantization)]
+    for key in ("groove_amount", "swing_amount"):
+        if hasattr(song, key):
+            out[key] = "%g %%" % round(getattr(song, key) * 100, 1)
+    if _scale(song):
+        out["scale"] = _scale(song)
+    for key in ("punch_in", "punch_out"):
+        if hasattr(song, key):
+            out[key] = bool(getattr(song, key))
+    if hasattr(song, "count_in_duration"):
+        out["count_in"] = COUNT_IN[int(song.count_in_duration)]
+    session = _session_tracks(song)
+    if session or getattr(song, "back_to_arranger", False):
+        out["session"] = ("Back to Arrangement is lit" + (": %s play%s Session clips" % (
+            _listed("'%s'" % n for n in session), "" if len(session) > 1 else "s") if session else ""))
+    return out
+
+
+def _scale(song):
+    """'F Minor', or None where Live has no scale (before Live 12)."""
+    if not (hasattr(song, "root_note") and hasattr(song, "scale_name")):
+        return None
+    return "%s %s" % (NOTES[int(song.root_note) % 12], song.scale_name)
+
+
+# --- handing Live back -----------------------------------------------------------------------
+#
+# What Marc finds when he takes Live back after a job: on 23.11.2026 a pass cut 19 tracks because a Session clip
+# still played; REC tracks stayed after a killed recording (21.11.2026); SERUM soloed all evening (20.11.2026).
+# One call puts all of it right, in an order where no step undoes another, and says what it could not.
+
+REC_TRACK = re.compile(r"^REC (.+)$")   # live_record's temporary track: "REC <the track it records>"
+
+
+def handback(song, p, ctrl):
+    """Hand Live back: stop the transport, Arrangement Record and the overdubs off, disarm, unsolo, delete the
+    recorder's REC tracks, Back to Arrangement. A REC track is ours only as "REC <a track in the set>" with no
+    arrangement clip; anything else of that name, CAND tracks and CANDIDATES scenes (an A/B Marc may still be
+    choosing from) are left and listed. Each step on its own: one failing never keeps the others from running.
+    Returns {fixed, left, state}; nothing to fix is fixed: []."""
+    fixed, left = [], []
+
+    def step(what, fn):
+        try:
+            fn()
+            fixed.append(what)
+        except Exception as e:
+            left.append("%s: %s" % (what, e))
+
+    if song.is_playing:
+        step("stopped the transport", song.stop_playing)
+    for attr, what in (("record_mode", "Arrangement Record"), ("arrangement_overdub", "MIDI Arrangement Overdub"),
+                       ("session_record", "Session Overdub")):
+        if getattr(song, attr, False):
+            step("%s off" % what, lambda a=attr: setattr(song, a, False))
+    for t in song.tracks:
+        if _on(t, "arm"):
+            step("disarmed '%s'" % t.name, lambda t=t: setattr(t, "arm", False))
+    for t in list(song.tracks) + list(song.return_tracks):
+        if _on(t, "solo"):
+            step("unsoloed '%s'" % t.name, lambda t=t: setattr(t, "solo", False))
+    names = set(t.name for t in song.tracks)
+    # The gate lets handback through without delete (stopping and unsoloing must work with delete off), so the
+    # REC clean-up asks the safety policy itself (29.11.2026 integration: delete is off without a safety file).
+    pol = policy.load()
+    may_delete = pol["allow"].get("delete", False) and not pol["read_only"] and not pol["error"]
+    for t in reversed(list(song.tracks)):
+        m = REC_TRACK.match(t.name)
+        if m and m.group(1) in names and not _clips(t):
+            if may_delete:
+                step("deleted '%s'" % t.name, lambda t=t: song.delete_track(list(song.tracks).index(t)))
+            else:
+                left.append("track '%s': deleting is off in the safety file %s; delete it by hand, or set "
+                            "\"allow\": {\"delete\": true} there" % (t.name, pol["path"]))
+        elif TEMP_TRACK.search(t.name):
+            left.append("track '%s' (not made by the recorder, or holds arrangement clips): delete it by hand if it "
+                        "is done" % t.name)
+    temp_scenes = [sc.name for sc in song.scenes if TEMP_SCENE.match(sc.name.strip())]
+    if temp_scenes:
+        left.append("scenes %s: a candidates round, kept until Marc has chosen" % _listed("'%s'" % n for n in temp_scenes))
+    if _session_tracks(song) or getattr(song, "back_to_arranger", False):
+        step("Back to Arrangement", lambda: _back_to_arrangement(song))
+    still = _session_tracks(song)
+    if still:  # Live may stop a Session clip only on its next tick: read live_transport once more
+        left.append("still playing Session (Live may stop them on its next tick; check live_transport): %s"
+                    % _listed("'%s'" % n for n in still))
+    left.append("not saved: live_save saves the set")
+    return {"fixed": fixed, "left": left, "state": _transport_state(song)}
 
 
 def _locators(song):
@@ -1084,28 +1871,62 @@ def _locators(song):
 # Live adds or removes a locator at the playhead, and a playhead move lands on the next tick. So the
 # adds and removes of a batch (or of calls close together) run one at a time, in order: move, then on
 # the next tick toggle and name, then the next one. Run together, they all toggled at the last playhead.
-_LOCATOR_QUEUE = []
+# Each entry: (beat, action, name, id). The playhead is Marc's: where it stood when the queue started is put
+# back once the queue is empty (critique J, 29.11.2026: _next_locator moved it and never put it back).
+# Kept across reload_handlers, as _METERS is: a queued entry's next tick reads them.
+_LOCATOR_QUEUE = globals().get("_LOCATOR_QUEUE", [])
+_LOCATOR_HOME = globals().get("_LOCATOR_HOME", [])
+_LOCATOR_IDS = globals().get("_LOCATOR_IDS", [0])
+
+
+def _locators_abandoned(song, job, beat):
+    """Marc started playback while the queue ran: stop it, leave the playhead his. -> True when so.
+    A queue of 10 takes about 4 s; checked only when it was queued, it toggled locators at a moving playhead and
+    then jumped the playhead back while he played (29.11.2026 review)."""
+    if not song.is_playing:
+        return False
+    left = len(_LOCATOR_QUEUE)
+    del _LOCATOR_QUEUE[:]
+    del _LOCATOR_HOME[:]
+    _LOCATOR_DONE.append({"id": job, "action": "set", "asked_beat": beat,
+                          "error": "playback started: %d locator%s not done" % (left, "" if left == 1 else "s")})
+    del _LOCATOR_DONE[:-40]
+    return True
 
 
 def _next_locator(song, ctrl):
     """Live adds or removes a locator at the playhead, but measured on 20.11.2026 it doesn't always put a new
     one where the playhead is: asked for bar 12 it made bar 13, asked for beat 92 it made 92.6, and a toggle
     near an existing locator removes that one instead. So each add or remove is checked against the cue list
-    before and after: a new cue is named wherever Live put it, a locator removed by mistake is put back, and
-    the result (target and where it landed) is kept in _LOCATOR_DONE for the tool to report."""
-    beat, action, name = _LOCATOR_QUEUE[0]
+    before and after: a new cue is named wherever Live put it, a locator removed by mistake is put back (before
+    the next one in the queue), and the result (target and where it landed) is kept in _LOCATOR_DONE for the
+    tool to report. When the queue is empty, the playhead goes back where it was."""
+    if not _LOCATOR_QUEUE:
+        return
+    beat, action, name, job = _LOCATOR_QUEUE[0]
     log = getattr(ctrl, "log_message", lambda m: None)
     before = {}
+    if _locators_abandoned(song, job, beat):
+        return
 
     def times():
         return {round(c.time, 4): c for c in song.cue_points}
 
     def done(result):
+        result["id"] = job
         _LOCATOR_DONE.append(result)
-        del _LOCATOR_DONE[:-20]
-        _LOCATOR_QUEUE.pop(0)
+        del _LOCATOR_DONE[:-40]
+        if _LOCATOR_QUEUE:
+            _LOCATOR_QUEUE.pop(0)
         if _LOCATOR_QUEUE:
             _next_locator(song, ctrl)
+        elif _LOCATOR_HOME and song.is_playing:  # Marc plays now: the playhead is his
+            del _LOCATOR_HOME[:]
+        elif _LOCATOR_HOME:
+            try:
+                song.current_song_time = _LOCATOR_HOME.pop()
+            except Exception as e:
+                log("locator: putting the playhead back failed: %s" % e)
 
     def check():
         try:
@@ -1124,11 +1945,20 @@ def _next_locator(song, ctrl):
                     song.current_song_time = back
 
                     def restore():
-                        song.set_or_delete_cue()
-                        ctrl.schedule_message(2, lambda: _rename_at(back, lost_name))
+                        try:
+                            song.set_or_delete_cue()
+                        except Exception as e:
+                            log("locator restore error: %s" % e)
+
+                        def named():
+                            _rename_at(back, lost_name)
+                            done({"action": "set", "name": name, "asked_beat": beat, "landed_beat": None,
+                                  "error": "Live removed a nearby locator instead of adding one (restored)"})
+                        ctrl.schedule_message(2, named)
                     ctrl.schedule_message(2, restore)
+                    return
                 done({"action": "set", "name": name, "asked_beat": beat, "landed_beat": None,
-                      "error": "Live removed a nearby locator instead of adding one (restored)" if removed else "Live added nothing"})
+                      "error": "Live added nothing"})
             else:
                 done({"action": "delete", "asked_beat": beat, "removed_beat": removed[0] if removed else None,
                       "error": None if removed else "Live removed nothing"})
@@ -1142,6 +1972,8 @@ def _next_locator(song, ctrl):
                 c.name = n
 
     def toggle():
+        if _locators_abandoned(song, job, beat):
+            return
         try:
             before.update({t: c.name for t, c in times().items()})
             log("locator toggle at %s (asked %s)" % (song.current_song_time, beat))
@@ -1155,22 +1987,42 @@ def _next_locator(song, ctrl):
     ctrl.schedule_message(2, toggle)
 
 
-_LOCATOR_DONE = []
+_LOCATOR_DONE = globals().get("_LOCATOR_DONE", [])
+
+
+def _queue_locator(song, ctrl, beat, action, name):
+    """Queue one add or remove; the first in an empty queue remembers the playhead and starts it."""
+    _LOCATOR_IDS[0] += 1
+    _LOCATOR_QUEUE.append((beat, action, name, _LOCATOR_IDS[0]))
+    if len(_LOCATOR_QUEUE) == 1:
+        del _LOCATOR_HOME[:]
+        _LOCATOR_HOME.append(song.current_song_time)
+        _next_locator(song, ctrl)
+    return _LOCATOR_IDS[0]
 
 
 def locators(song, p, ctrl):
     """list | set | delete. set names the locator at `bar`, or renames `locator`; a new one is
-    added on the next tick (Live adds locators at the playhead), so the reply says pending."""
+    added on the next tick (Live adds locators at the playhead), so the reply says pending, with the id that
+    list's "recent" reports it under. set with locators=[{bar, name}, ...] names or adds a whole list in one
+    call: every entry is checked before any changes. Adding or deleting is refused while Live plays; the
+    playhead is put back once the queue is done."""
     action = p.get("action", "list")
     if action == "list":
         out = {"locators": _locators(song)}
         if _LOCATOR_DONE:
             out["recent"] = [dict(r, asked_bar=lom.bar_of(song, r["asked_beat"]),
                                   landed_bar=lom.bar_of(song, r["landed_beat"]) if r.get("landed_beat") is not None else None)
-                             for r in _LOCATOR_DONE[-10:]]
+                             for r in _LOCATOR_DONE[-20:]]
+        if _LOCATOR_QUEUE:
+            out["queued"] = len(_LOCATOR_QUEUE)
         return out
     if action not in ("set", "delete"):
         raise ValueError("action is list, set or delete, not '%s'" % action)
+    if p.get("locators") is not None:
+        if action != "set":
+            raise ValueError("locators=[...] goes with set")
+        return _set_locators(song, p["locators"], ctrl)
     if action == "set" and not p.get("name"):
         raise ValueError("set needs name")
     cues = list(song.cue_points)
@@ -1189,18 +2041,61 @@ def locators(song, p, ctrl):
     if song.is_playing:
         raise RuntimeError("Live adds and removes locators at the playhead: stop playback first")
     beat = cue.time if cue is not None else lom.beat_of(song, p["bar"])
-    _LOCATOR_QUEUE.append((beat, action, p.get("name")))
-    if len(_LOCATOR_QUEUE) == 1:
-        _next_locator(song, ctrl)
-    return {"pending": action, "bar": lom.bar_of(song, beat)}
+    job = _queue_locator(song, ctrl, beat, action, p.get("name"))
+    return {"pending": action, "bar": lom.bar_of(song, beat), "ids": [job]}
+
+
+def _set_locators(song, rows, ctrl):
+    """A whole list of {bar, name}: names an existing locator at its bar at once, queues the rest."""
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("locators is a list of {\"bar\": 97, \"name\": \"BREAK\"}")
+    plan, errors, bars = [], [], set()
+    cues = list(song.cue_points)
+    for k, r in enumerate(rows):
+        if not isinstance(r, dict) or r.get("bar") is None or not r.get("name"):
+            errors.append("locator %d: give bar and name" % (k + 1))
+            continue
+        if float(r["bar"]) < 1 or float(r["bar"]) in bars:
+            errors.append("locator %d: bar %g is %s" % (k + 1, float(r["bar"]), "before bar 1" if float(r["bar"]) < 1
+                                                         else "given twice"))
+            continue
+        bars.add(float(r["bar"]))
+        beat = lom.beat_of(song, r["bar"])
+        plan.append((beat, r["name"], next((c for c in cues if abs(c.time - beat) < 1e-6), None)))
+    if errors:
+        raise ValueError("nothing was changed: " + "; ".join(errors))
+    if song.is_playing and any(c is None for _, _, c in plan):
+        raise RuntimeError("Live adds locators at the playhead: stop playback first (nothing was changed)")
+    renamed, ids, pending = [], [], []
+    for beat, name, cue in plan:
+        if cue is not None:
+            cue.name = name
+            renamed.append({"name": name, "bar": lom.bar_of(song, beat)})
+    for beat, name, cue in plan:
+        if cue is None:
+            ids.append(_queue_locator(song, ctrl, beat, "set", name))
+            pending.append(lom.bar_of(song, beat))
+    out = {"renamed": renamed}
+    if ids:
+        out.update(pending="set", bars=pending, ids=ids)
+    else:
+        out["locators"] = _locators(song)
+    return out
 
 
 # --- loading -------------------------------------------------------------------------------
 
 LOAD_ROOTS = ("audio_effects", "instruments", "midi_effects", "plugins", "drums", "user_folders", "packs")
 LOAD_DEPTH, LOAD_ITEMS = 4, 5000  # devices and plugins sit 2-3 deep; this keeps the scan to a second or two
-FIND_ROOTS = ("plugins", "audio_effects", "instruments", "midi_effects", "user_folders", "packs")
-FIND_DEPTH, FIND_SECONDS = 6, 4.0  # a pack's presets sit 4 deep (pack, Sounds, Suitcase Piano, preset)
+# sounds holds Live's instrument presets ("Basic Organ Bass", START_NEXT_TRACK step 2, was never found without it);
+# browser.py already reads sounds, drums and samples, FIND_ROOTS just left them out (critique K)
+FIND_ROOTS = ("sounds", "drums", "instruments", "audio_effects", "midi_effects", "plugins", "user_folders", "packs",
+              "samples")
+FIND_DEPTH = 6        # a pack's presets sit 4 deep (pack, Sounds, Suitcase Piano, preset)
+INDEX_SLICE_S = 0.03  # browser items walked per tick of Live's main thread, at most this long ...
+INDEX_SLICE_ITEMS = 3000  # ... and at most this many
+INDEX_STALL_S = 2.0   # a build whose next tick has not come this long after the last is started again
+PRESET = re.compile(r"\.(adv|adg|agr|amxd|alc|als|fxp|fxb|aupreset|vstpreset|wav|aif|aiff|flac|mp3)$", re.I)
 
 
 def _walk(browser, roots, depth):
@@ -1220,38 +2115,144 @@ def _walk(browser, roots, depth):
             queue.extend(("%s.children.%d" % (path, i), ch, d + 1) for i, ch in enumerate(it.children))
 
 
-def browser_find(song, p, ctrl):
-    """Browser items by exact name or by a case-insensitive part of one, breadth-first under roots,
-    FIND_DEPTH levels down, packs included. Stops at `limit` matches or after FIND_SECONDS, and says
-    how many items it looked at and how long it took."""
+# --- the browser index (W1.9) -------------------------------------------------------------------
+#
+# browser_find walked Live's browser from the socket thread for up to 4 s (dispatch registered it as not
+# modifying): Live's objects touched off the main thread, and a search cut short at 4 s. Now the walk runs on
+# Live's main thread, a slice per tick (INDEX_SLICE_S), only while the transport is stopped, into an index kept for
+# the session: (path, name, loadable, uri, item) per item. A handler cannot hold its reply across ticks (critique
+# K), so each browser_find answers at once from what is indexed so far, says which roots are not yet searched,
+# and the tool asks again until they are. The uri stays valid when a pack is added; the path does not.
+
+_INDEX = {}
+
+
+def _index_reset():
+    _INDEX.clear()
+    _INDEX.update({"rows": collections.OrderedDict(), "done": [], "failed": {}, "queue": [], "walk": None,
+                   "building": None, "ticking": False, "paused": False, "last_tick": 0.0, "began": _clock()})
+
+
+def _index_want(song, ctrl, roots):
+    """Queue the roots not yet indexed and keep the build going: one slice now (this runs on the main thread)."""
+    if not _INDEX:
+        _index_reset()
+    for r in roots:
+        if r not in _INDEX["done"] and r not in _INDEX["queue"] and r != _INDEX["building"] and r not in _INDEX["failed"]:
+            _INDEX["queue"].append(r)
+    stalled = _INDEX["ticking"] and _clock() - _INDEX["last_tick"] > INDEX_STALL_S
+    if (_INDEX["queue"] or _INDEX["walk"] is not None) and (not _INDEX["ticking"] or stalled):
+        _INDEX["ticking"] = True
+        _index_tick(song, ctrl)
+
+
+def _index_tick(song, ctrl):
+    """One slice of the build; schedules the next until every queued root is indexed."""
+    ix = _INDEX
+    if not ix.get("ticking"):
+        return
+    ix["last_tick"] = _clock()
+    if song.is_playing:  # never compete with Marc's playback for the main thread
+        ix["paused"] = True
+        return ctrl.schedule_message(5, lambda: _index_tick(song, ctrl))
+    ix["paused"], began, n = False, _clock(), 0
     browser = ctrl.application().browser
-    roots = p.get("roots") or FIND_ROOTS
-    unknown = [r for r in p.get("roots") or () if getattr(browser, r, None) is None]
+    while n < INDEX_SLICE_ITEMS and _clock() - began < INDEX_SLICE_S:
+        if ix["walk"] is None:
+            if not ix["queue"]:
+                ix["ticking"] = False
+                return
+            root = ix["queue"].pop(0)
+            ix["building"], ix["rows"][root] = root, []
+            ix["walk"] = _walk(browser, [root], FIND_DEPTH)
+        root = ix["building"]
+        try:
+            path, it = next(ix["walk"])
+        except StopIteration:
+            ix["done"].append(root)
+            ix["walk"] = ix["building"] = None
+            continue
+        except Exception as e:  # Live refused a node: this root is reported as not searched, the rest go on
+            ix["failed"][root] = str(e)
+            ix["walk"] = ix["building"] = None
+            continue
+        name = str(it.name)
+        ix["rows"][root].append((path, name, PRESET.sub("", name).lower(), bool(it.is_loadable),
+                                 str(getattr(it, "uri", "") or ""), it))
+        n += 1
+    ctrl.schedule_message(1, lambda: _index_tick(song, ctrl))
+
+
+def _hit(row, want, part):
+    return (want and row[2] == want) or (part and part in row[1].lower())
+
+
+def browser_find(song, p, ctrl):
+    """Browser items by name (ignoring case and a preset's extension: "Basic Organ Bass" finds
+    "Basic Organ Bass.adv") or by a case-insensitive part of one, under roots (default FIND_ROOTS, sounds first),
+    FIND_DEPTH levels down, packs included, from the session's index. Answers at once: complete says whether
+    every root asked for is indexed; not_searched names those that are not (yet). refresh=true rebuilds the index
+    (after a pack or plug-in is added)."""
+    browser = ctrl.application().browser
+    roots = list(p.get("roots") or FIND_ROOTS)
+    unknown = [r for r in p.get("roots") or () if r not in FIND_ROOTS or getattr(browser, r, None) is None]
     if unknown:
         raise ValueError("no browser root %s; roots: %s" % (", ".join("'%s'" % r for r in unknown), ", ".join(FIND_ROOTS)))
-    want, part = p.get("name"), (p.get("contains") or "").lower()
+    want, part = PRESET.sub("", (p.get("name") or "").strip()).lower(), (p.get("contains") or "").lower()
     if not (want or part):
-        raise ValueError("browser_find needs name (exact) or contains (part of a name)")
-    limit, found, seen, began = int(p.get("limit", 10)), [], 0, time.time()
-    for path, it in _walk(browser, roots, int(p.get("depth", FIND_DEPTH))):
-        seen += 1
-        n = str(it.name)
-        if (want and n == want) or (part and part in n.lower()):
-            found.append({"path": path, "name": n, "loadable": bool(it.is_loadable)})
-            if len(found) >= limit:
-                break
-        if time.time() - began > FIND_SECONDS:
-            return {"matches": found, "searched": seen, "seconds": round(time.time() - began, 2),
-                    "stopped": "after %g s; name fewer roots to search the rest" % FIND_SECONDS}
-    return {"matches": found, "searched": seen, "seconds": round(time.time() - began, 2)}
+        raise ValueError("browser_find needs name or contains (part of a name)")
+    if p.get("refresh") or not _INDEX:
+        _index_reset()
+    present = [r for r in roots if getattr(browser, r, None) is not None]
+    _index_want(song, ctrl, present)
+    limit, found, searched = int(p.get("limit", 10)), [], 0
+    for r in present:
+        rows = _INDEX["rows"].get(r, [])
+        searched += len(rows)
+        for row in rows:
+            if _hit(row, want, part):
+                found.append(dict({"path": row[0], "name": row[1], "loadable": row[3], "root": r},
+                                  **({"uri": row[4]} if row[4] else {})))
+                if len(found) >= limit:
+                    break
+        if len(found) >= limit:
+            break
+    not_searched = [r for r in present if r not in _INDEX["done"]]
+    out = {"matches": found, "searched": searched, "complete": not not_searched}
+    if not_searched:
+        out["not_searched"] = not_searched
+        out["indexing"] = _INDEX["building"]
+    if _INDEX["failed"]:
+        out["failed"] = dict((r, e) for r, e in _INDEX["failed"].items() if r in present)
+    if _INDEX["paused"] and not_searched:
+        out["paused"] = "Live is playing: the index grows only while the transport is stopped"
+    return out
+
+
+def _indexed(want=None, uri=None):
+    """A loadable item from the index by its name (as browser_find matches it) or its uri, or None."""
+    for rows in _INDEX.get("rows", {}).values():
+        for row in rows:
+            if row[3] and ((uri and row[4] == uri) or (want and row[2] == want)):
+                return row[5]
+    return None
 
 
 def _browser_item(ctrl, item):
-    """A browser item by exact name, searched breadth-first inside Live (bounded), or by the path
-    live_browser_find gave."""
+    """A browser item by exact name, searched breadth-first inside Live (bounded), by the path
+    live_browser_find gave, or by its uri (from the index browser_find built)."""
     if item.startswith("app.browser"):
         return lom.resolve(None, ctrl, item)
+    if re.match(r"^[a-z][a-z0-9_-]*:", item) and not os.path.isabs(item):
+        it = _indexed(uri=item)
+        if it is None:
+            raise LookupError("no indexed browser item with uri '%s'; live_browser_find indexes the browser (refresh "
+                              "after adding a pack)" % item)
+        return it
     want, seen, near = lom._norm(item).lower(), 0, []
+    it = _indexed(want=PRESET.sub("", want))
+    if it is not None:
+        return it
     for _, it in _walk(ctrl.application().browser, LOAD_ROOTS, LOAD_DEPTH):
         if seen >= LOAD_ITEMS:
             break
@@ -1449,17 +2450,128 @@ def warp(song, p, ctrl):
 def load(song, p, ctrl):
     """Load a device, plugin, preset or sample onto a track, at the end of its chain: Live inserts
     after the selected device, so the last device is selected first. With scene or bar, item is an
-    audio file and becomes a new clip there (see _load_audio)."""
+    audio file and becomes a new clip there (see _load_audio). The selected track and device are put
+    back afterwards: a load must not move Marc's view (W1.12)."""
     t = lom.track(song, p["track"])
     if p.get("scene") is not None or p.get("bar") is not None:
         return _load_audio(song, t, p)
     it = _browser_item(ctrl, p["item"])
+    was_track = getattr(song.view, "selected_track", None)
+    was_device = _selected_device(song, was_track)
     select_track(song, t)
     devices = list(t.devices)
     if devices:
         song.view.select_device(devices[-1])
     ctrl.application().browser.load_item(it)
-    return {"track": t.name, "loaded": str(it.name), "devices": [d.name for d in t.devices]}
+    out = {"track": t.name, "loaded": str(it.name), "devices": [d.name for d in t.devices]}
+    if was_track is not None:
+        try:
+            song.view.selected_track = was_track
+            if was_device is not None:
+                song.view.select_device(was_device)
+        except Exception as e:
+            out["selection"] = "could not put the selection back on '%s': %s" % (lom.label(was_track), e)
+    return out
+
+
+# --- focus: what Marc is on, as targets the other tools take (W1.12) ----------------------------
+#
+# "This clip", "the knob I'm on": Song.View holds the selected track, scene, parameter and the clip in Detail
+# View (https://docs.cycling74.com/apiref/lom/song_view/), each track's view its selected device. Each comes back
+# as the text the other tools take, so no round trip goes to finding it.
+
+def _selected_device(song, t):
+    view = getattr(t, "view", None) if t is not None else None
+    if view is not None and hasattr(view, "selected_device"):
+        return view.selected_device
+    return getattr(song.view, "selected_device", None)
+
+
+def _unique(items, item):
+    """The name that addresses item among items: 'HOOK', or 'HOOK#2' when several share it."""
+    items, name = list(items), lom.label(item)
+    same = [x for x in items if lom.label(x) == name]
+    return name if len(same) < 2 else "%s#%d" % (name, next(k for k, x in enumerate(same) if x == item) + 1)
+
+
+def _track_text(song, t):
+    if t == song.master_track:
+        return "Master"
+    return _unique(list(song.tracks) + list(song.return_tracks), t)
+
+
+def _device_text(devices, dev):
+    """['Drum Rack', 'Kick', 'Simpler'] down to dev, or None when it is not under devices."""
+    devices = list(devices)
+    for d in devices:
+        if d == dev:
+            return [_unique(devices, d)]
+        if getattr(d, "can_have_chains", False):
+            for c in d.chains:
+                below = _device_text(c.devices, dev)
+                if below:
+                    return [_unique(devices, d), _unique(d.chains, c)] + below
+    return None
+
+
+def _param_text(song, t, prm):
+    md = t.mixer_device
+    if prm == md.volume:
+        return "volume"
+    if prm == md.panning:
+        return "pan"
+    for r, snd in zip(song.return_tracks, md.sends):
+        if prm == snd:
+            return "send " + r.name
+    for d in _all_devices(t.devices):
+        params_ = list(d.parameters)
+        for x in params_:
+            if x == prm:
+                return " / ".join(_device_text(t.devices, d) + [_unique(params_, x)])
+    return None
+
+
+def focus(song, p, ctrl):
+    """What Marc is on: the selected track, device, parameter (with its shown value), scene and the clip in
+    Detail View, each as a target the other live_* tools take. Missing pieces are left out. Read-only."""
+    view, out = song.view, {}
+    t = getattr(view, "selected_track", None)
+    if t is not None:
+        out["track"] = _track_text(song, t)
+        dev = _selected_device(song, t)
+        path = _device_text(t.devices, dev) if dev is not None else None
+        if path:
+            out["device"] = " / ".join([out["track"]] + path)
+    prm = getattr(view, "selected_parameter", None)
+    if prm is not None:
+        every = ([t] if t is not None else []) + list(song.tracks) + list(song.return_tracks) + [song.master_track]
+        for u in every:
+            text = _param_text(song, u, prm)
+            if text:
+                out["parameter"] = "%s / %s = %s" % (_track_text(song, u), text, lom.shown(prm))
+                break
+    sc = getattr(view, "selected_scene", None)
+    if sc is not None:
+        scenes = list(song.scenes)
+        k = next((i for i, x in enumerate(scenes) if x == sc), None)
+        if k is not None:
+            out["scene"] = {"scene": k + 1, "name": sc.name}
+    clip = getattr(view, "detail_clip", None)
+    if clip is not None:
+        out["detail_clip"] = _find_clip(song, clip)
+    return out
+
+
+def _find_clip(song, clip):
+    """Where a clip is: {track, name, bars} on the arrangement, {track, name, scene} in a session slot."""
+    for u in song.tracks:
+        for c in _clips(u):
+            if c == clip:
+                return {"track": _track_text(song, u), "name": c.name, "bars": lom.bars_text(song, c.start_time, c.end_time)}
+        for k, slot in enumerate(u.clip_slots):
+            if slot.has_clip and slot.clip == clip:
+                return {"track": _track_text(song, u), "name": clip.name, "scene": k + 1}
+    return {"name": str(getattr(clip, "name", "")), "where": "not found on any track"}
 
 
 # --- meters: levels while the set plays, sampled inside Live -------------------------------------
@@ -1469,7 +2581,10 @@ def load(song, p, ctrl):
 # (its listener), at most _METER_HZ times a second of song time. The client starts the job, asks for the
 # status, and gets every sample once the span has played. MCP_Server/meters.py turns them into levels.
 
-_METERS = {"state": "idle"}
+# Kept across reload_handlers: a reload re-ran this line mid-run, the run's ticks then saw a foreign _METERS
+# (mine() false) and returned without finish(): the transport played on, playhead and loop not put back, the
+# master's meter listener left attached (29.11.2026 review).
+_METERS = globals().get("_METERS") or {"state": "idle"}
 _METER_HZ = 30.0
 _MARGIN_S = 10.0  # the job ends itself this long after the span should have played
 _LEAD_BEATS = 1.0  # sampled before the bars too, so a kick on the first beat is seen rising
@@ -1515,26 +2630,80 @@ def _meter_scale(song):
     return out
 
 
+def _same_set(song, ctrl):
+    """The job in _METERS ran on the set open now. Live makes a new control surface (ctrl) when a set is opened,
+    while this module, and _METERS with it, lives on: after a reopen, status served the old set's samples and a
+    job cut short by the reopen stayed "running", refusing every new start (roadmap W1.13, 29.11.2026)."""
+    if _METERS.get("ctrl") is not ctrl:
+        return False
+    try:
+        return bool(_METERS.get("song") == song)
+    except Exception:  # the old set's Song is gone
+        return False
+
+
+def _meter_check(song, rows, job, a, b):
+    """The self-check after a job: a track inside a group that read loud, reading silent itself, is looked up in the
+    set (Sound.listen over the bars). Where the set says it plays there and reaches the master, its row says
+    "unreliable": the meter, not the track, is silent (24.11 and 28-29.11.2026, tracks in groups read silent that
+    were heard; why Live's meter stays at 0 there is UNCONFIRMED: a folded group is the suspect). Where the set says
+    why it is not heard, its row says why. Sound is read only when there is such a track."""
+    names = [row["name"] for _, row in rows]
+    loud = set(n for k, n in enumerate(names) if any(job["l"][k]) or any(job["r"][k]))
+    by = dict((row["name"], row) for _, row in rows)
+
+    def under_loud_group(row):
+        g, seen = row.get("group"), set()
+        while g is not None and g not in seen:
+            if g in loud:
+                return True
+            seen.add(g)
+            g = by.get(g, {}).get("group")
+        return False
+
+    todo = [row for _, row in rows if row["kind"] == "track" and row["name"] not in loud and under_loud_group(row)]
+    if not todo:
+        return
+    h = Sound(song).listen(a, b)
+    heard, why = set(r["track"] for r in h["heard"]), dict((r["track"], r["why"]) for r in h["silent"])
+    for row in todo:
+        if row["name"] in heard:
+            row["unreliable"] = ("its meter read silent while its group read loud, and the set says it plays in "
+                                 "these bars and reaches the master: record it (dj produce record) for its level")
+        elif row["name"] in why:
+            row["why"] = why[row["name"]]
+
+
 def meters(song, p, ctrl):
     """action start | status | stop.
 
     start {bars: "49-64", follow: false, tracks: [names]}: plays the bars once (one bar of pre-roll) and samples
-    every meter while the playhead is inside them (and the beat before); returns at once. Refused while anything is soloed, while the
-    transport plays (unless follow, which samples as Live plays through the bars and touches nothing), and while
-    a meters or automate job runs. tracks are only checked to exist, before anything plays. Afterwards the
-    transport is stopped and the playhead and loop switch are put back (with follow, nothing was touched).
-    status: the state, and when the job has ended (done, stopped, error) every sample.
+    every meter while the playhead is inside them (and the beat before); returns at once. Refused while anything is
+    soloed, while the transport plays inside or past the bars (playing before them, it follows: samples as Live plays
+    through the bars and touches nothing, as follow does), while Live's loop would turn back before the bars, and
+    while a meters or automate job runs. tracks are only checked to exist, before anything plays. Afterwards the
+    transport is stopped and the playhead and loop switch are put back (with follow, nothing was touched), and a
+    track in a loud group that read silent is checked against the set (_meter_check).
+    status: the state, and when the job has ended (done, stopped, error) every sample; a job that ran on a set
+    closed since is not served (_same_set).
     stop: ends a running job now, puts everything back, and returns what it has.
     """
     action = p.get("action", "status")
+    if action not in ("start", "status", "stop"):
+        raise ValueError("action is start, status or stop, not '%s'" % action)
+    if _METERS.get("state", "idle") != "idle" and not _same_set(song, ctrl):
+        stale = ("the last meters job (bars %s) ran on a set closed since (reopened, or another set opened): its "
+                 "samples are not served" % _METERS.get("bars"))
+        _METERS.clear()
+        _METERS["state"] = "idle"  # a tick of the old job still scheduled sees this and stops
+        if action != "start":
+            return {"state": "idle", "stale": stale}
     if action == "status":
         return _meters_view()
     if action == "stop":
         if _METERS.get("state") == "running":
             _METERS["finish"]("stopped on request")
         return _meters_view()
-    if action != "start":
-        raise ValueError("action is start, status or stop, not '%s'" % action)
     if _METERS.get("state") == "running":
         raise RuntimeError("meters is already running (bars %s); live_meters(action='stop') ends it" % _METERS["bars"])
     from . import dispatch
@@ -1549,13 +2718,23 @@ def meters(song, p, ctrl):
                            % ", ".join("'%s'" % n for n in soloed))
     follow = bool(p.get("follow"))
     now = song.current_song_time
+    note = None
     if song.is_playing and not follow:
-        raise RuntimeError("The transport is playing (bar %g). meters plays the bars itself and would take the "
-                           "playhead away; stop playback first, or pass follow to meter as Live plays."
-                           % lom.bar_of(song, now))
+        if now >= a:
+            raise RuntimeError("The transport is playing (bar %g), inside or past bars %s. meters plays the bars itself "
+                               "and would take the playhead away; stop playback first, or start it before the bars "
+                               "to meter as Live plays through them." % (lom.bar_of(song, now), lom.bars_text(song, a, b)))
+        # 24-29.11.2026: "stop playback first" sent the assistant to slow real-time takes; before the bars, follow
+        follow, note = True, ("the transport was playing before the bars, so this meters as Live plays through them "
+                              "(follow): nothing was moved")
     if follow and now >= b:
         raise RuntimeError("The playhead is at bar %g, past bars %s; follow meters as Live plays through them."
                            % (lom.bar_of(song, now), lom.bars_text(song, a, b)))
+    loop_end = song.loop_start + song.loop_length
+    if follow and song.loop and song.loop_start <= now < loop_end <= a + 1e-6:
+        raise RuntimeError("Live's loop (bars %s) turns back before bars %s, so the playhead never gets there; switch "
+                           "the loop off or move it" % (lom.bars_text(song, song.loop_start, loop_end),
+                                                        lom.bars_text(song, a, b)))
     rows = _meter_rows(song)
     beats_s = 60.0 / song.tempo
     start = max(0.0, a - lom.beats_per_bar(song))
@@ -1573,12 +2752,15 @@ def meters(song, p, ctrl):
             job["l"][k].append(round(trk.output_meter_left, 3))
             job["r"][k].append(round(trk.output_meter_right, 3))
 
+    def mine():  # this job, still running: a tick of a job from a set closed since must not touch the next one
+        return _METERS.get("job") is job and _METERS.get("state") == "running"
+
     def on_meter():
-        if _METERS.get("state") == "running" and job["phase"] == "sample":
+        if mine() and job["phase"] == "sample":
             sample()
 
     def finish(why=None, error=None):
-        if _METERS.get("state") != "running":
+        if not mine():
             return
         _METERS["state"] = "error" if error else ("stopped" if why else "done")
         problems = []
@@ -1592,9 +2774,14 @@ def meters(song, p, ctrl):
             except Exception as e:
                 problems.append(str(e))
         _METERS.update({"why": why, "error": error, "cleanup_errors": problems})
+        if not error:
+            try:
+                _meter_check(song, rows, job, a, b)
+            except Exception as e:  # the samples stand without it
+                _METERS["check_error"] = "the silent-track check failed: %s" % e
 
     def tick():
-        if _METERS.get("state") != "running":
+        if not mine():
             return
         try:
             t = song.current_song_time
@@ -1620,6 +2807,7 @@ def meters(song, p, ctrl):
 
     _METERS.clear()
     _METERS.update({"state": "running", "bars": lom.bars_text(song, a, b), "from_beat": a, "to_beat": b,
+                    "song": song, "ctrl": ctrl, "note": note,
                     "tempo": song.tempo, "beats_per_bar": lom.beats_per_bar(song), "follow": follow, "rows": [r for _, r in rows], "job": job,
                     "finish": finish, "scale": _meter_scale(song), "timeout_s": round(span_s + _MARGIN_S, 1),
                     "warning": ("Back to Arrangement is lit: some tracks play Session clips, not the arrangement"
@@ -1641,7 +2829,7 @@ def _meters_view():
     out = {"state": m["state"], "bars": m["bars"], "tempo": m["tempo"], "beats_per_bar": m["beats_per_bar"],
            "follow": m["follow"],
            "samples": len(job["beats"]), "timeout_s": m["timeout_s"]}
-    for key in ("warning", "why", "error", "cleanup_errors"):
+    for key in ("note", "warning", "why", "error", "cleanup_errors", "check_error"):
         if m.get(key):
             out[key] = m[key]
     if m["state"] != "running":

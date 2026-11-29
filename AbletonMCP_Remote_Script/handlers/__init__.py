@@ -13,6 +13,8 @@ from . import audio
 from . import midi
 from . import automation
 from . import pump
+from . import policy
+from . import legacy
 from . import dispatch
 
 __all__ = [
@@ -28,5 +30,7 @@ __all__ = [
     "midi",
     "automation",
     "pump",
+    "policy",
+    "legacy",
     "dispatch",
 ]

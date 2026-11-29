@@ -13,11 +13,22 @@ class AbletonError(Exception):
     """Live answered, with an error: its message, word for word. The connection stays up."""
 
 
+class NotSent(ConnectionError):
+    """The command never reached Live: no socket, the send failed, or Live closed the socket before a single byte
+    of an answer (a stale socket after Live restarted). Safe to send again on a fresh connection."""
+
+
+class NotFinished(TimeoutError):
+    """Live sent part of an answer and then nothing until the wait ran out: the job is not finished (29.11.2026:
+    this read as "Incomplete JSON" and then "Is Live open…", while Live was busy writing a big reply)."""
+
+
 @dataclass
 class AbletonConnection:
     host: str
     port: int
     sock: socket.socket = None
+    info: dict = None  # script_info from the handshake; {} when the Remote Script predates it
 
     def connect(self) -> bool:
         """Connect to the Ableton Remote Script socket server."""
@@ -44,50 +55,45 @@ class AbletonConnection:
                 self.sock = None
 
     def receive_full_response(self, sock: socket.socket, buffer_size: int = 8192, timeout: float = 15.0) -> bytes:
-        """Receive the complete response, potentially in multiple chunks."""
+        """Receive the complete response, potentially in multiple chunks. A timeout raises: socket.timeout with
+        nothing read, NotFinished with part of an answer read (never a half reply passed on as an answer)."""
         chunks = []
         sock.settimeout(timeout)
-        try:
-            while True:
-                try:
-                    chunk = sock.recv(buffer_size)
-                    if not chunk:
-                        if not chunks:
-                            raise Exception("Connection closed before receiving any data")
-                        break
-                    chunks.append(chunk)
-                    try:
-                        data = b"".join(chunks)
-                        json.loads(data.decode("utf-8"))
-                        logger.info(f"Received complete response ({len(data)} bytes)")
-                        return data
-                    except json.JSONDecodeError:
-                        continue
-                except socket.timeout:
-                    logger.warning("Socket timeout during chunked receive")
-                    if not chunks:
-                        raise
-                    break
-                except (ConnectionError, BrokenPipeError, ConnectionResetError) as e:
-                    logger.error(f"Socket connection error during receive: {str(e)}")
+        while True:
+            try:
+                chunk = sock.recv(buffer_size)
+            except socket.timeout:
+                if not chunks:
                     raise
-        except Exception as e:
-            logger.error(f"Error during receive: {str(e)}")
-            raise
-        if chunks:
+                got = sum(len(c) for c in chunks)
+                logger.warning(f"Socket timeout after {got} bytes of a reply")
+                raise NotFinished(got)
+            if not chunk:
+                if not chunks:
+                    raise NotSent("Live closed the connection before answering")
+                raise ConnectionError("Live closed the connection in the middle of its answer")
+            chunks.append(chunk)
             data = b"".join(chunks)
-            logger.info(f"Returning data after receive completion ({len(data)} bytes)")
             try:
                 json.loads(data.decode("utf-8"))
-                return data
-            except json.JSONDecodeError:
-                raise Exception("Incomplete JSON response received")
-        raise Exception("No data received")
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                continue  # a reply split mid-object or mid-character: read on
+            logger.info(f"Received complete response ({len(data)} bytes)")
+            return data
+
+    def handshake(self) -> dict:
+        """Ask the Remote Script what it runs (script_info: build, its timeout table, ...) and keep it as info.
+        A script from before the handshake answers "Unknown command": info is {} and callers fall back."""
+        try:
+            self.info = self.send_command("script_info", {}, timeout=5.0) or {}
+        except AbletonError:
+            self.info = {}
+        return self.info
 
     def send_command(self, command_type: str, params: Dict[str, Any] = None, timeout: float = None) -> Dict[str, Any]:
         """Send a command to Ableton and return the response; wait up to ``timeout`` seconds for it."""
         if not self.sock and not self.connect():
-            raise ConnectionError("Not connected to Ableton")
+            raise NotSent("Not connected to Ableton")
         command = {"type": command_type, "params": params or {}}
         is_modifying_command = command_type in [
             "create_midi_track", "create_audio_track", "set_track_name",
@@ -115,9 +121,14 @@ class AbletonConnection:
             "switch_to_view", "record_arrangement_clip",
         ]
         wait = timeout or 15.0  # what receive_full_response always waited
+        logger.info(f"Sending command: {command_type} with params: {params}")
         try:
-            logger.info(f"Sending command: {command_type} with params: {params}")
             self.sock.sendall(json.dumps(command).encode("utf-8"))
+        except OSError as e:
+            logger.error(f"Send failed: {str(e)}")
+            self.disconnect()
+            raise NotSent(f"sending {command_type} failed: {e}") from e
+        try:
             logger.info("Command sent, waiting for response...")
             if is_modifying_command:
                 import time
@@ -136,20 +147,45 @@ class AbletonConnection:
             return response.get("result", {})
         except AbletonError:
             raise
+        except NotSent:
+            self.disconnect()
+            raise
+        except NotFinished as e:
+            self.disconnect()  # a late reply must not be read as the next command's
+            raise NotFinished(f"{command_type} not finished: Live sent {e.args[0]} bytes of its answer, then nothing "
+                              f"for {wait:g} s. It may still be finishing it; read the state before retrying.") from e
         except socket.timeout:
             logger.error("Socket timeout while waiting for response from Ableton")
-            self.sock = None  # a late reply must not be read as the next command's
-            raise TimeoutError(f"Live did not answer {command_type} within {wait:g} s. It may still be "
+            self.disconnect()  # a late reply must not be read as the next command's
+            raise TimeoutError(f"{command_type} not finished: Live did not answer within {wait:g} s. It may still be "
                                "finishing it; read the state before retrying.")
         except (ConnectionError, BrokenPipeError, ConnectionResetError) as e:
             logger.error(f"Socket connection error: {str(e)}")
-            self.sock = None
-            raise Exception(f"Connection to Ableton lost: {str(e)}")
+            self.disconnect()
+            raise ConnectionError(f"Connection to Ableton lost: {str(e)}") from e
         except json.JSONDecodeError as e:
             logger.error(f"Invalid JSON response from Ableton: {str(e)}")
-            self.sock = None
+            self.disconnect()
             raise Exception(f"Invalid response from Ableton: {str(e)}")
         except Exception as e:
             logger.error(f"Error communicating with Ableton: {str(e)}")
-            self.sock = None
+            self.disconnect()
             raise Exception(f"Communication error with Ableton: {str(e)}")
+
+
+def open_connection(host: str = "localhost", port: int = 9877) -> AbletonConnection:
+    """A fresh, proven connection: connect, read the tempo on Live's main thread, then the handshake.
+
+    29.11.2026 (W1.2f): the health check was a 0-byte send and the proof a get_session_info, which the Remote
+    Script answers on its socket thread. Neither shows that Live's main thread, where every job runs, answers.
+    Raises NotSent when Live is not there."""
+    conn = AbletonConnection(host=host, port=port)
+    if not conn.connect():
+        raise NotSent(f"nothing listens on {host}:{port}")
+    try:
+        conn.send_command("lom_get", {"path": "tempo"})
+        conn.handshake()
+    except Exception:
+        conn.disconnect()
+        raise
+    return conn

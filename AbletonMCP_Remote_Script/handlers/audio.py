@@ -729,87 +729,33 @@ def analyze_audio_clip(song, track_index, clip_index, ctrl=None):
         raise
 
 
-def freeze_track(song, track_index, ctrl=None):
-    """Freeze a track."""
+# Live's Track has no freeze setter: its LOM lists only is_frozen and can_be_frozen
+# (https://docs.cycling74.com/apiref/lom/track/). These three set track.freeze, which only made a Python
+# attribute or raised "Freeze not available", and the "export" told you to copy a file by hand
+# (roadmap W0.3, critique E, 29.11.2026). So they refuse, saying what does work.
+NO_FREEZE = "Live's API cannot freeze; freeze by hand (Cmd+Opt+F)"
+
+
+def _frozen_now(song, track_index):
     try:
-        if track_index < 0 or track_index >= len(song.tracks):
-            raise IndexError("Track index out of range")
-        track = song.tracks[track_index]
-        if not getattr(track, "can_be_frozen", False) or not track.can_be_frozen:
-            raise Exception(
-                "Track cannot be frozen (may be a return or master track)"
-            )
-        if not hasattr(track, "freeze"):
-            raise Exception("Freeze not available on this track")
-        track.freeze = True
-        return {
-            "track_index": track_index,
-            "frozen": True,
-            "track_name": track.name,
-        }
-    except Exception as e:
-        if ctrl:
-            ctrl.log_message("Error freezing track: " + str(e))
-        raise
+        t = song.tracks[track_index]
+        return " ('%s' is %sfrozen now)" % (t.name, "" if getattr(t, "is_frozen", False) else "not ")
+    except Exception:
+        return ""
+
+
+def freeze_track(song, track_index, ctrl=None):
+    """Refused: Live's API cannot freeze a track."""
+    raise RuntimeError(NO_FREEZE + _frozen_now(song, track_index))
 
 
 def unfreeze_track(song, track_index, ctrl=None):
-    """Unfreeze a track."""
-    try:
-        if track_index < 0 or track_index >= len(song.tracks):
-            raise IndexError("Track index out of range")
-        track = song.tracks[track_index]
-        if not hasattr(track, "freeze"):
-            raise Exception("Freeze not available on this track")
-        track.freeze = False
-        return {
-            "track_index": track_index,
-            "frozen": False,
-            "track_name": track.name,
-        }
-    except Exception as e:
-        if ctrl:
-            ctrl.log_message("Error unfreezing track: " + str(e))
-        raise
+    """Refused: Live's API cannot unfreeze a track either."""
+    raise RuntimeError(NO_FREEZE + "; unfreeze by hand too (right-click the track, Unfreeze Track)"
+                       + _frozen_now(song, track_index))
 
 
-def export_track_audio(
-    song, track_index, output_path, start_time, end_time, ctrl=None
-):
-    """Export track audio to WAV file (freeze and report path)."""
-    try:
-        if track_index < 0 or track_index >= len(song.tracks):
-            raise IndexError("Track index out of range")
-        track = song.tracks[track_index]
-        if not getattr(track, "can_be_frozen", False) or not track.can_be_frozen:
-            raise Exception(
-                "Track cannot be frozen (may be a return or master track)"
-            )
-        was_frozen = (
-            getattr(track, "freeze", False)
-            if hasattr(track, "freeze")
-            else False
-        )
-        if not was_frozen:
-            track.freeze = True
-        result = {
-            "track_index": track_index,
-            "output_path": output_path,
-            "message": (
-                "Track frozen. Frozen audio file should be in: "
-                "Project/Samples/Frozen/ folder. "
-                "Copy it manually to: "
-                + str(output_path)
-                + ". "
-                "For fully automatic export, use Ableton's built-in "
-                "Export Audio/Video feature."
-            ),
-        }
-        if not was_frozen and hasattr(track, "freeze"):
-            track.freeze = False
-        return result
-    except Exception as e:
-        if ctrl:
-            ctrl.log_message("Error exporting track audio: " + str(e))
-            ctrl.log_message(traceback.format_exc())
-        raise
+def export_track_audio(song, track_index, output_path, start_time, end_time, ctrl=None):
+    """Refused: it froze the track and asked you to copy the freeze file by hand."""
+    raise RuntimeError(NO_FREEZE + ", or export the track with File > Export Audio/Video (Cmd+Shift+R); "
+                       "dj produce record takes a part into a file without either" + _frozen_now(song, track_index))

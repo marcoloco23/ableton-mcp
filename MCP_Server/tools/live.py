@@ -3,18 +3,21 @@
 Each tool is one socket command of the same name, run inside Live by
 AbletonMCP_Remote_Script/handlers/live.py (the escape hatch live_lom by lom.py), so a job
 is one round trip and Live's own error comes back word for word.
+
+The tools are a thin face over MCP_Server.client.Live (29.11.2026): its waits (locators, meters), guards (the
+live_load memory stop), timeouts and errors are the same for every caller, MCP or python.
 """
 
 import json
-import time
+import subprocess
+from pathlib import Path
 from typing import Any, Callable, Literal, TypedDict
 
 from mcp.server.fastmcp import Context
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from MCP_Server import live_memory
-from MCP_Server.connection import AbletonError
+from MCP_Server.client import Live
 
 INSTRUCTIONS = """Ableton Live, the set that is open right now. Conventions every live_* tool shares:
 - Things are named, never numbered. A target is "Track / Device / Param", e.g. "BASS MID / EQ Eight / 1 Frequency A";
@@ -28,11 +31,43 @@ INSTRUCTIONS = """Ableton Live, the set that is open right now. Conventions ever
   A bare number is Live's raw value; prefer the shown text.
 - Session view: name the scene, or give its number (1 is the top scene). With scene=, the notes tools read and write
   that slot's clip, its bars counted from the clip's start; live_scenes lists them, live_clips("to_arrangement") copies them.
-- Start with live_overview to know the set (its "audit" lines say what will trip the work up; live_audit adds the sidechain map),
+- New tracks go where they belong with live_tracks("create", in_group=...): Live puts a track created after a group's
+  last track outside the group. "this clip" / "the knob I'm on" is live_focus; when the job is done, live_handback.
+- Start with live_overview to know the set (its "audit" lines say what will trip the work up; live_audit adds the sidechain map;
+  its "heard" line says what reaches the master at the playhead, live_heard for any bars or a scene, before any A/B or take),
   live_track to see one track's devices and settings. Use live_lom only for what no other tool covers.
 """
 
 Format = Literal["concise", "detailed"]
+
+REPO = Path(__file__).resolve().parents[2]  # the checkout this server's code runs from
+
+
+def code_version(root: Path = REPO) -> tuple[str, str] | None:
+    """(HEAD commit, git tree of MCP_Server/ at HEAD) of the checkout; None outside a git checkout. The tree, not the
+    commit, says whether the server's code changed: a docs-only commit leaves it as it was."""
+    try:
+        r = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD", "HEAD:MCP_Server"], capture_output=True,
+                           text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = r.stdout.split()
+    return (lines[0], lines[1]) if r.returncode == 0 and len(lines) == 2 else None
+
+
+# Recorded once, when the server imports its tools: the code this process runs. 29.11.2026 (critique D): the session
+# had no live_save because the server process predated #39, and nothing said so.
+STARTED = code_version()
+
+
+def stale_server(started: tuple[str, str] | None = None, now: tuple[str, str] | None = None) -> str | None:
+    """A warning when the repo on disk holds other MCP_Server code than this process started with."""
+    started = started or STARTED
+    now = now or code_version()
+    if not started or not now or started[1] == now[1]:
+        return None
+    return (f"MCP server is older than the repo: it runs MCP_Server from {started[0][:7]}, the repo on disk is at "
+            f"{now[0][:7]} with other server code; restart the MCP server (/mcp reconnect) to get it")
 
 
 class Change(TypedDict):
@@ -57,17 +92,6 @@ def _write(title: str, destructive: bool, idempotent: bool) -> ToolAnnotations:
                            openWorldHint=False)
 
 
-def _grid_rows(grid: str, start_bar: int) -> list[list[float]]:
-    """Grid notation (4/4, 16 steps a bar) -> note rows from start_bar."""
-    from MCP_Server.grid_notation import parse_grid
-
-    rows = []
-    for n in parse_grid(grid):
-        at = float(n["start_time"])
-        rows.append([start_bar + int(at // 4), round(at % 4 + 1, 6), n["pitch"], n["duration"], n.get("velocity", 100)])
-    return rows
-
-
 def _grid_text(rows: list[list[Any]], first_bar: float) -> str:
     from MCP_Server.grid_notation import notes_to_grid
 
@@ -76,43 +100,32 @@ def _grid_text(rows: list[list[Any]], first_bar: float) -> str:
     return notes_to_grid(notes)
 
 
-# Jobs Live may work on for up to a minute (the Remote Script's dispatch.timeout); the rest answer in 10 s.
-LONG = ("lom_batch", "live_overview", "live_audit", "live_track", "live_notes_read", "live_notes_write", "live_clips", "live_load")
-
-
 def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
-    def call(command: str, **params: Any) -> Any:
-        body = {k: v for k, v in params.items() if v is not None}
+    live = Live(get_ableton_connection)
+
+    def run(job: Callable[[], Any]) -> Any:
+        """A client call; whatever it raises (Live's refusal word for word, "not finished", "Is Live open…",
+        a saved-set refusal) becomes the tool's error."""
         try:
-            return get_ableton_connection().send_command(command, body, timeout=65.0 if command in LONG else 15.0)
-        except AbletonError as e:
-            msg = str(e)
-            if msg.startswith("Timeout") and "read the state" not in msg:
-                msg += ". Live may still be finishing it; read the state before retrying."
-            raise ToolError(msg) from e
-        except TimeoutError as e:
-            raise ToolError(str(e)) from e
+            return job()
+        except ToolError:
+            raise
         except Exception as e:
-            raise ToolError(f"Live did not answer ({e}). Is Live open with AbletonMCP on as a control surface?") from e
+            raise ToolError(str(e)) from e
+
+    def call(command: str, **params: Any) -> Any:
+        return run(lambda: live.call(command, **params))
 
     def out(result: Any) -> str:
         return json.dumps(result, ensure_ascii=False)
-
-    def saved_set(job: Callable[..., Any], *args: Any) -> str:
-        """A job on the saved set (MCP_Server/saved_set.py): it reads Live, never sets anything there."""
-        from MCP_Server import saved_set as S
-
-        try:
-            return out(job(S, get_ableton_connection(), *args))
-        except S.Refused as e:
-            raise ToolError(str(e)) from e
 
     @mcp.tool(annotations=_read("Read the whole set"))
     def live_overview(ctx: Context, response_format: Format = "concise") -> str:
         """The whole open set in one call: tempo, loop, the sections (from the locators) with the tracks
         heard in each, and every track with its group, mute/solo/arm/frozen flags, volume as shown,
         output, device names and the bars its clips cover; then return tracks and the master.
-        Read this before saying anything about the set.
+        Read this before saying anything about the set. When the repo on disk holds newer server code than this
+        MCP server runs, "server" comes first and says to restart the MCP server.
 
         What sounds where, as Live plays it: a track whose input is another track and whose monitor is In
         (or Auto while armed, where it plays no clip) says plays_via, input and monitor, and is heard
@@ -122,7 +135,10 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         are not heard. When anything is soloed, "warning"
         and "soloed" come first, the tracks Live silences via solo carry the flag "silenced by solo", and
         each section lists them under silenced_by_solo, not playing. "audit" then lists, one line each, what
-        live_audit flags (duplicate names, clips under a 16th or past END, leftovers, mutes, unused seats).
+        live_audit flags (duplicate names, clips under a 16th, off the grid or past END, leftovers, mutes,
+        unused seats).
+        "heard" says in one line how many tracks reach the master in the bar at the playhead
+        and which play there unheard, and why (live_heard for any bars or a scene).
 
         response_format "concise" gives clip bars as merged spans ("17-48, 65-208"); "detailed" lists each
         clip by name and bars, plus pan and sends per track.
@@ -131,14 +147,21 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
           live_overview()                              -> what plays in BREAK, which tracks are muted
           live_overview(response_format="detailed")    -> every clip's name and bars
         """
-        return out(call("live_overview", response_format=response_format))
+        result = call("live_overview", response_format=response_format)
+        stale = stale_server()
+        if stale and isinstance(result, dict):
+            result = {"server": stale, **result}  # first, at the head
+        return out(result)
 
     @mcp.tool(annotations=_read("Audit the set before work"))
     def live_audit(ctx: Context) -> str:
         """What in the open set will trip the work up, in one read-only pass; run it before any work.
         issues, one line each: tracks sharing a name (live_track and the recorder refuse it; the line gives
         their positions and the 'HOOK#2' form that addresses each), arrangement clips under a 16th (all but
-        silent), clips past the END locator and a missing START or END locator, leftover REC / CAND /
+        silent), grid: a MIDI or looped audio clip starting or ending off the 16th grid, clips overlapping, a gap
+        under a bar between two clips inside one section ("KICK: clip 'kick' at 49.03-53 starts off the grid",
+        "HAT: a 2-beat gap at 52.5-53 between 'A' and 'B', inside GROOVE A"; a vocal cut in its breaths is left
+        alone), clips past the END locator and a missing START or END locator, leftover REC / CAND /
         BUILD LOOP tracks and CANDIDATES scenes, a solo and what it silences, muted tracks, and tracks with
         an instrument loaded (Simpler, Sampler, a rack, a plug-in instrument) but no clip in the arrangement:
         a seat to use before adding a track. sidechain: every Kickstart and every device with its sidechain
@@ -151,11 +174,49 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         """
         return out(call("live_audit"))
 
+    @mcp.tool(annotations=_read("What reaches the master"))
+    def live_heard(ctx: Context, bars: str | None = None, scene: str | int | None = None,
+                   tracks: list[str] | None = None) -> str:
+        """What is heard, per track: for the bar at the playhead (no arguments), for bars, or for a Session scene as
+        if it were fired. Run it before any A/B, recording or measurement, and before saying a part is in: "in the
+        set" is not "heard" (29.11.2026: an arrangement was built with the vocals muted).
+        heard: each track that reaches the master, with its volume as shown; via names the track it plays through
+        its input, session the Session clip it plays instead of the arrangement, notes_pass the MIDI effects its notes
+        pass (Chord, Pitch, Scale: what Live plays is not the MIDI written).
+        silent: each track that plays there and is NOT heard, with why: "track muted", "group '🥁 DRUMS' muted",
+        "solo elsewhere: 'SERUM' soloed", "track fader at -inf dB", "track with its instrument 'Serum 2' off",
+        "track shut by Utility 'Fade' gain -inf dB", "track output Sends Only: …", "clip muted: 'Vox A'",
+        "monitor In: …", "offline media: …", "Session clip 'X' (scene 3) overrides the arrangement…",
+        "stopped in Session (Back to Arrangement is lit)…".
+        idle: tracks with nothing to play there. warnings: a solo, the master at -inf, Back to Arrangement lit.
+        tracks narrows the answer (a group brings its tracks). live_overview's "heard" line says the same for the
+        playhead's bar.
+
+        Examples:
+          live_heard()                                  -> what reaches the master where the playhead is
+          live_heard(bars="49-64")                      -> the drop: is the CLAP heard? why not?
+          live_heard(scene="LINE B", tracks=["🎤 VOX"])  -> would the vocal be heard if LINE B were fired
+        """
+        return out(run(lambda: live.heard(bars=bars, scene=scene, tracks=tracks)))
+
+    @mcp.tool(annotations=_read("What Marc is on"))
+    def live_focus(ctx: Context) -> str:
+        """What Marc has selected in Live, each as a target the other live_* tools take: track, device ("KICK /
+        Simpler", racks down their chains), parameter with its shown value ("PAD / Auto Filter / Frequency =
+        900 Hz"), scene (number and name) and detail_clip, the clip in Detail View ({track, name, bars} on the
+        arrangement, {track, name, scene} in Session). Use it for "this clip" or "the knob I'm on". Read-only.
+
+        Example:
+          live_focus()   -> {"track": "VOX", "device": "VOX / EQ Eight", "detail_clip": {"track": "VOX", "name": "vox", "bars": "97-104"}}
+        """
+        return out(run(live.focus))
+
     @mcp.tool(annotations=_read("Read one track or device"))
     def live_track(ctx: Context, track: str, response_format: Format = "concise") -> str:
         """One track in depth: volume, pan and sends as shown, routing (output, input, monitor), every
         device with every parameter's shown value (racks with their chains), and its clips' bars.
-        Name a device after the track to read only that device.
+        Name a device after the track to read only that device. A name that matches nothing exactly but is
+        close to exactly one name is read as that name, and resolved_as says so (reads only; writes never guess).
 
         "concise" gives each device's parameters as {name: shown value}; "detailed" adds raw value,
         min, max and, for switches and menus, the items to choose from.
@@ -168,10 +229,16 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         return out(call("live_track", track=track, response_format=response_format))
 
     @mcp.tool(annotations=_write("Set parameters and track settings", destructive=False, idempotent=True))
-    def live_set(ctx: Context, changes: list[Change]) -> str:
+    def live_set(ctx: Context, changes: list[Change], override: bool = False) -> str:
         """Set any number of parameters and track settings in one round trip, by the value Live shows.
         Every target and value is checked first; if one is wrong nothing is changed and each problem is
         listed. Returns each target's shown value before and after (keep it to undo).
+
+        A parameter with automation is refused: setting it would stop its lane silently. override=True sets it
+        anyway and says so; the value "re-enable" makes an overridden parameter follow its lane again. A shown
+        value past the end of its range is set to that end ("51L" -> 50L) and the change's notes say so. A device
+        that is the only one of its kind answers to the kind ("KICK / Simpler" after a sample renamed it), a
+        parameter to another spelling ("Dry Wet") or alias (Utility "Gain" is "Output"); resolved_as says how.
 
         target is "Track / Device / Param" or "Track / <setting>" with setting volume, pan, send A (or the
         return's name), mute, solo, arm (on/off), output, output channel, input, input channel (an option
@@ -184,8 +251,9 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
                     {"target": "BASS MID / volume", "value": "-6 dB"}])
           live_set([{"target": "PAD / send A-Reverb", "value": "-12 dB"}, {"target": "PAD / pan", "value": "15L"}])
           live_set([{"target": "RESAMPLE / input", "value": "Resampling"}, {"target": "RESAMPLE / monitor", "value": "Off"}])
+          live_set([{"target": "PAD / Auto Filter / Frequency", "value": "re-enable"}])   -> follows its lane again
         """
-        return out(call("live_set", changes=changes))
+        return out(run(lambda: live.set(changes, override=override)))
 
     @mcp.tool(annotations=_write("Run a whole job in one undo step", destructive=True, idempotent=False))
     def live_batch(ctx: Context, jobs: list[dict], preview: bool = False) -> str:
@@ -257,22 +325,22 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
           live_notes_write("DRUMS", start_bar=65, bars=1, grid="KK|o---o---o---o---|\\nHC|--x---x---x---x-|")
           live_notes_write("BASS", start_bar=1, bars=2, scene="Groove", notes=[[1, 1, 38, 0.45, 110], [2, 2.5, 36, 0.4, 100]])
         """
-        if (notes is None) == (grid is None):
-            raise ToolError("give notes or grid, one of the two")
-        rows = _grid_rows(grid, start_bar) if grid is not None else notes
-        return out(call("live_notes_write", track=track, start_bar=start_bar, bars=bars, notes=rows, mode=mode,
-                        clip_name=clip_name, scene=scene))
+        return out(run(lambda: live.notes_write(track, start_bar, bars, notes=notes, grid=grid, mode=mode,
+                                                clip_name=clip_name, scene=scene)))
 
     @mcp.tool(annotations=_write("Edit clips", destructive=True, idempotent=False))
     def live_clips(ctx: Context,
                    action: Literal["duplicate", "move", "delete", "mute", "unmute", "rename", "groove",
-                                   "to_arrangement"],
+                                   "to_arrangement", "set"],
                    bars: str | None = None, scene: str | int | None = None, track: str | None = None,
                    to_bar: int | None = None, times: int = 1, name: str | None = None,
-                   groove: str | None = None) -> str:
+                   groove: str | None = None, clip: dict[str, Any] | None = None, overlap: bool = False,
+                   ok_if_empty: bool = False, overwrite: bool = False, skip_muted: bool = True,
+                   clear: bool = False) -> str:
         """Act on clips on one track, or on every track when track is left out. With bars ("49-52",
-        inclusive): the arrangement clips that START in those bars. With scene (name, or number from 1):
-        the session clips in that scene.
+        inclusive): the arrangement clips that START in those bars (overlap=True: every clip that overlaps
+        them; the reply's "selected" says which rule chose). With scene (name, or number from 1): the session
+        clips in that scene. An empty choice is an error unless ok_if_empty=True, which answers clips: [].
 
         duplicate copies arrangement clips to to_bar, `times` copies back to back (the bars' length apart);
         move copies once to to_bar and deletes the originals (bars may not overlap); delete; mute / unmute;
@@ -280,18 +348,30 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         name, or "none" to take the groove off, and returns each clip's groove before and after (if Live
         refuses one clip, the clips before it get their old groove back). to_arrangement takes scene and
         bars: it fills those arrangement bars with the scene's clips, each repeated back to back at its own
-        length (exact, no real-time recording); a copy that would run past the bars is left out and listed.
-        Returns the clips it acted on. Cmd+Z in Live undoes each step.
+        length (exact, no real-time recording); a copy that would run past the bars is left out and listed;
+        muted tracks are skipped unless skip_muted=False, and clear=True deletes the clips inside the bars first.
+        duplicate, move and to_arrangement refuse to copy over clips already there, naming them, unless
+        overwrite=True.
+
+        set changes `clip` properties on every chosen clip, all checked first, put back if Live refuses one, and
+        each clip read back with where it now sounds: name; gain ("-3 dB"); pitch (semitones, "+2 st") and
+        pitch_fine (cents); warp (on/off) and warp_mode ("Complex Pro", "Beats", ...); loop (on/off, or "1-4" in the
+        clip's own bars: bar 1 is the clip's start); markers ("1-8", where it starts and stops playing);
+        launch_mode (Trigger, Gate, Toggle, Repeat); legato. Gain, pitch and warp are for audio clips.
 
         Examples:
           live_clips("mute", bars="113-176", track="BASS STK")
           live_clips("duplicate", bars="1-8", to_bar=17, times=24)          -> every track's 8-bar loop over 17-208
-          live_clips("to_arrangement", scene="DROP 1", bars="89-112")      -> the DROP 1 scene over its section
+          live_clips("to_arrangement", scene="DROP 1", bars="89-112", clear=True)   -> the DROP 1 scene over its section
+          live_clips("delete", track="VOX", bars="97-104", overlap=True, ok_if_empty=True)
+          live_clips("set", track="VOX", bars="97", clip={"gain": "-3 dB", "pitch": -2, "warp_mode": "Complex Pro"})
+          live_clips("set", track="PERC", scene="DROP 1", clip={"loop": "1-2"})
           live_clips("groove", track="CLOSED HAT", bars="1-208", groove="Swing MPC 3000 16ths 57")
-          live_clips("groove", track="KICK", bars="1-208", groove="none")   -> the kick carries no groove
         """
-        return out(call("live_clips", action=action, bars=bars, scene=scene, track=track, to_bar=to_bar, times=times,
-                        name=name, groove=groove))
+        return out(run(lambda: live.clips(action, bars=bars, scene=scene, track=track, to_bar=to_bar, times=times,
+                                          name=name, groove=groove, clip=clip, overlap=overlap,
+                                          ok_if_empty=ok_if_empty, overwrite=overwrite, skip_muted=skip_muted,
+                                          clear=clear)))
 
     @mcp.tool(annotations=_write("Session scenes", destructive=True, idempotent=False))
     def live_scenes(ctx: Context, action: Literal["list", "create", "duplicate", "rename", "fire", "delete"] = "list",
@@ -316,14 +396,14 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
 
     @mcp.tool(annotations=_write("Save the open set", destructive=False, idempotent=True))
     def live_save(ctx: Context) -> str:
-        """Save the open Live set (Cmd+S sent to Live) and confirm it: returns the .als written and when.
-        Fails, saying so, when no set file changed (a never-saved set opens Save As in Live instead).
+        """Save the open Live set (Cmd+S sent to Live) and confirm it: returns the set's own .als (Live's
+        file_path) once it is written again, and when. Fails, saying so, when that file did not change; a set
+        never saved is refused before any keystroke (Cmd+S would leave Live's Save As dialog open).
         Save before handing Live back, before Suno Bridge (it uploads the saved set) and before a backup copy.
 
         Example:
           live_save()   -> {"saved": ".../2026-11-28 — Stank Face.als", "at": "13:37:02"}"""
-        import live_save as saver
-        return out(saver.save())
+        return out(run(live.save))
 
     @mcp.tool(annotations=_write("Create, duplicate, delete or rename tracks", destructive=True, idempotent=False))
     def live_tracks(ctx: Context, action: Literal["create", "duplicate", "delete", "rename"], track: str | None = None,
@@ -348,75 +428,94 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         """
         return out(call("live_tracks", action=action, track=track, name=name, kind=kind, in_group=in_group))
 
-    @mcp.tool(annotations=_write("Transport, tempo and loop", destructive=False, idempotent=True))
+    @mcp.tool(annotations=_write("Transport, tempo, loop and song settings", destructive=False, idempotent=True))
     def live_transport(ctx: Context, play: bool | None = None, position_bar: float | None = None,
-                       loop_bars: str | None = None, loop: bool | None = None, tempo: float | None = None,
-                       metronome: bool | None = None, record: bool | None = None) -> str:
-        """Set any of tempo, loop brace (bars, inclusive), loop on/off, metronome, playhead (bar), arrangement
-        record on/off and play/stop, then report the transport: playing, recording, position bar, tempo,
-        signature, loop, metronome. All arguments are checked before any is applied. Called with nothing,
-        it only reports.
+                       locator: str | None = None, loop_bars: str | None = None, loop: bool | None = None,
+                       tempo: float | None = None, metronome: bool | None = None, record: bool | None = None,
+                       back_to_arrangement: bool | None = None, launch_quantization: str | None = None,
+                       groove_amount: str | float | None = None, swing_amount: str | float | None = None,
+                       root: str | None = None, scale: str | None = None, punch_in: bool | None = None,
+                       punch_out: bool | None = None, count_in: str | None = None) -> str:
+        """Set any of tempo, loop brace (bars, inclusive), loop on/off, metronome, playhead (position_bar, or
+        locator: jump to a locator by name, while stopped), arrangement record on/off, Back to Arrangement (stops
+        every Session clip, then all tracks follow the arrangement), launch quantization ("1 Bar", "1/16", "None"),
+        the groove pool's global amount and the record swing ("40 %"), the song's root ("F", "Bb") and scale
+        ("Minor"), punch in/out, count-in ("None", "1 Bar", "2 Bars", "4 Bars") and play/stop. Then reports the
+        transport: playing, recording, position bar, tempo, signature, loop, metronome, launch quantization, groove,
+        swing, scale, punch, count-in, and "session" when tracks play Session clips. All arguments are checked
+        before any is applied. Called with nothing, it only reports.
 
         Examples:
           live_transport()                                        -> is it playing, where, what tempo
           live_transport(loop_bars="17-208", loop=True, position_bar=17, play=True)
           live_transport(play=False, record=False)               -> stop, and Arrangement Record off
+          live_transport(back_to_arrangement=True)               -> before any recording or automate pass
+          live_transport(locator="DROP 2", launch_quantization="1 Bar", root="F", scale="Minor")
         """
-        return out(call("live_transport", play=play, position_bar=position_bar, loop_bars=loop_bars, loop=loop,
-                        tempo=tempo, metronome=metronome, record=record))
+        return out(run(lambda: live.transport(play=play, position_bar=position_bar, locator=locator,
+                                              loop_bars=loop_bars, loop=loop, tempo=tempo, metronome=metronome,
+                                              record=record, back_to_arrangement=back_to_arrangement,
+                                              launch_quantization=launch_quantization, groove_amount=groove_amount,
+                                              swing_amount=swing_amount, root=root, scale=scale, punch_in=punch_in,
+                                              punch_out=punch_out, count_in=count_in)))
+
+    @mcp.tool(annotations=_write("Hand Live back to Marc", destructive=True, idempotent=True))
+    def live_handback(ctx: Context) -> str:
+        """Hand Live back after a job, in one call: stop the transport, Arrangement Record and the overdubs off,
+        disarm every track, unsolo, delete the recorder's leftover REC tracks ("REC <a track>" with no arrangement
+        clip), and Back to Arrangement. CAND tracks, CANDIDATES scenes and any other REC-named track are left and
+        listed (Marc may still be choosing). Returns fixed (what it changed), left (what it did not, and why;
+        saving is live_save) and the transport state.
+
+        Example:
+          live_handback()   -> {"fixed": ["stopped the transport", "unsoloed 'SERUM'", "Back to Arrangement"], "left": [...]}
+        """
+        return out(run(live.handback))
 
     @mcp.tool(annotations=_write("Arrangement locators", destructive=True, idempotent=True))
     def live_locators(ctx: Context, action: Literal["list", "set", "delete"] = "list", bar: float | None = None,
-                      name: str | None = None, locator: str | None = None) -> str:
+                      name: str | None = None, locator: str | None = None,
+                      locators: list[dict[str, Any]] | None = None) -> str:
         """List, add, rename or delete the arrangement locators (the section markers live_overview reads).
 
         set with bar and name names the locator at that bar, adding one if there is none; set with
-        locator (its current name) and name renames it. delete takes bar or locator. Live adds and removes
-        locators at the playhead, so adding or deleting needs playback stopped. Returns all locators.
+        locator (its current name) and name renames it; set with locators=[{"bar": 97, "name": "BREAK"}, ...]
+        does a whole list in one call (all checked first). delete takes bar or locator. Live adds and removes
+        locators at the playhead, so adding or deleting needs playback stopped; the playhead goes back where it
+        was afterwards. Waits until Live has placed every one. Returns all locators.
 
         Examples:
           live_locators()
           live_locators("set", bar=97, name="BREAK")
           live_locators("set", locator="BREAK", name="BREAK 1")
+          live_locators("set", locators=[{"bar": 1, "name": "START"}, {"bar": 97, "name": "BREAK"}, {"bar": 209, "name": "END"}])
         """
-        result = call("live_locators", action=action, bar=bar, name=name, locator=locator)
-        if "pending" not in result:
-            return out(result)
-        for _ in range(15):  # Live needs about 4 ticks (move, settle, toggle, check); poll up to 3 s
-            time.sleep(0.2)
-            listed = call("live_locators", action="list")
-            mine = [r for r in listed.get("recent", []) if abs(r["asked_bar"] - result["bar"]) < 1e-6]
-            if mine:
-                break
-        else:
-            raise ToolError(f"Live did not finish the locator at bar {result['bar']:g} within 3 s; "
-                            f"locators now: {listed['locators']}")
-        r = mine[-1]
-        if r.get("error"):
-            raise ToolError(f"locator at bar {result['bar']:g}: {r['error']}; locators now: {listed['locators']}")
-        if action == "set" and abs(r["landed_bar"] - r["asked_bar"]) > 1e-3:
-            listed["warning"] = (f"Live placed '{name}' at bar {r['landed_bar']:g}, not {r['asked_bar']:g} "
-                                 "(Live snaps new locators; the locator is named where it landed)")
-        return out(listed)
+        return out(run(lambda: live.locators(action, bar=bar, name=name, locator=locator, locators=locators)))
 
     @mcp.tool(annotations=_read("Search Live's browser"))
     def live_browser_find(ctx: Context, name: str = "", contains: str = "", roots: list[str] | None = None,
-                          limit: int = 10) -> str:
-        """Search Live's browser inside Live: by exact name, or by a case-insensitive part of a name.
-        roots: plugins, audio_effects, instruments, midi_effects, user_folders, packs (default all six),
-        searched breadth-first six levels down, which reaches a pack's presets (pack / Sounds / Suitcase
-        Piano / preset). Each match gives a path that live_load takes as item. Stops at `limit` matches
-        or after 4 s, and says how many items it searched and how long it took; naming fewer roots
-        finds deeper things sooner.
+                          limit: int = 10, refresh: bool = False) -> str:
+        """Search Live's browser inside Live: by name (ignoring case and a preset's extension, so "Basic Organ
+        Bass" finds "Basic Organ Bass.adv"), or by a case-insensitive part of a name. roots: sounds, drums,
+        instruments, audio_effects, midi_effects, plugins, user_folders, packs, samples (default all, sounds
+        first), six levels down, which reaches a pack's presets (pack / Sounds / Suitcase Piano / preset).
+
+        Live walks its browser on its own main thread, a slice per tick and only while the transport is stopped,
+        into an index kept for the session, so a second search answers at once. This call waits (up to 20 s)
+        until every root is indexed or `limit` matches are found; "not_searched" names the roots it could not
+        reach yet (ask again), "paused" says when Live is playing. refresh=True rebuilds the index after a pack or
+        plug-in is added. Each match gives a path and a uri, both of which live_load takes as item; the uri stays
+        valid when packs are added.
 
         Examples:
-          live_browser_find(name="Serum 2")
+          live_browser_find(name="Basic Organ Bass")
+          live_browser_find(name="Serum 2", roots=["plugins"])
           live_browser_find(contains="tape", roots=["audio_effects", "plugins"])
           live_browser_find(contains="suitcase", roots=["packs"])
-            -> {"path": "app.browser.packs.children.11.children.2.children.0.children.3", "name": "Suitcase Blender.adg"}
-          then live_load("KEYS", "app.browser.packs.children.11.children.2.children.0.children.3")
+            -> {"path": "app.browser.packs.children.11.children.2.children.0.children.3", "name": "Suitcase Blender.adg", "uri": "..."}
+          then live_load("KEYS", "<that uri or path>")
         """
-        return out(call("browser_find", name=name or None, contains=contains or None, roots=roots, limit=limit))
+        return out(run(lambda: live.browser_find(name, contains, roots=roots, limit=limit, refresh=refresh)))
 
     @mcp.tool(annotations=_write("Load a device, plugin or preset", destructive=False, idempotent=False))
     def live_load(ctx: Context, track: str, item: str, scene: str | int | None = None, bar: float | None = None,
@@ -426,7 +525,8 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         Without scene or bar: a device, plugin, preset or sample from Live's browser, at the end of the
         track's chain (Live inserts after the selected device, so the last one is selected first). Found by
         exact name inside Live, searching the first few thousand items a few folders deep, or by any path
-        from live_browser_find. Returns the track's devices after loading.
+        or uri from live_browser_find. Returns the track's devices after loading. The selected track and device
+        are put back afterwards, so Marc's view stays where it was.
 
         With scene (name, or number from 1) or bar: item is the absolute path of an audio file, placed on
         an audio track as a new clip in that empty session slot, or in the arrangement starting at that bar.
@@ -440,16 +540,7 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
           live_load("PERC", "/Users/me/Splice/perc_loop_126.wav", scene="DROP 1", clip={"pitch_coarse": -2, "warping": True})
           live_load("VOX", "/Users/me/Stems/vox_chop.wav", bar=97, clip={"name": "Vox chop"})
         """
-        before = live_memory.live_memory()
-        try:
-            result = call("live_load", track=track, item=item, scene=scene, bar=bar, clip=clip)
-        except Exception as e:
-            stop = live_memory.runaway(before)
-            raise ToolError(f"{stop} ({e})" if stop else str(e)) from e
-        stop = live_memory.runaway(before)
-        if stop:
-            raise ToolError(stop)
-        return out(result)
+        return out(run(lambda: live.load(track, item, scene=scene, bar=bar, clip=clip)))
 
     @mcp.tool(annotations=_write("Draw automation into a Session clip", destructive=True, idempotent=True))
     def live_clip_envelope(ctx: Context, target: str, scene: str | int, points: list[list[float | str]],
@@ -547,9 +638,7 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
 
           live_automate([{"target": "PAD / Utility / Output", "points": [[41, "-inf dB"], [57, "-4 dB"]]}], saved=True)
         """
-        if saved:
-            return saved_set(lambda S, conn: S.patch(conn, lanes, open_it=open_set))
-        return out(call("automate", lanes=lanes))
+        return out(run(lambda: live.automate(lanes, saved=saved, open_set=open_set)))
 
     @mcp.tool(annotations=_read("Read arrangement automation"))
     def live_automation(ctx: Context, target: str | None = None, plan: list[Lane] | None = None) -> str:
@@ -569,9 +658,7 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
           live_automation(plan=[{"target": "KICK / Auto Filter / Frequency", "points": [[47.99, "20 Hz"], [48, "150 Hz"]]}])
             -> {"off": ["KICK / Auto Filter / Frequency: the step at bar 48 lands 0.045 bars late, at 48.040"]}
         """
-        if plan:
-            return saved_set(lambda S, conn: S.steps(conn, plan))
-        return saved_set(lambda S, conn: S.lanes(conn, target))
+        return out(run(lambda: live.automation(target, plan=plan)))
 
     @mcp.tool(annotations=_read("Automation recording progress"))
     def live_automate_status(ctx: Context) -> str:
@@ -580,7 +667,7 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
 
         Example: live_automate_status()  -> {"state": "done", ...}
         """
-        return out(call("automate_status"))
+        return out(run(live.automate_status))
 
     @mcp.tool(annotations=_write("Meter every track over bars", destructive=False, idempotent=True))
     def live_meters(ctx: Context, bars: str, tracks: list[str] | None = None, follow: bool = False,
@@ -593,8 +680,11 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         in dB on each kick and how long until it is back within 1 dB, against the kick group (else the kick track;
         or `kick`); the median over the kicks the track sounds across, with the IQR of the dips, and "not
         measurable" when it sounds across fewer than half (a sparse bass: its gaps are not a duck). tracks narrows the answer (a group brings its tracks); every track is metered either way.
-        Refused while anything is soloed, and while the transport plays unless follow=True, which meters the bars
-        as Live plays through them and touches nothing.
+        Refused while anything is soloed, and while the transport plays inside or past the bars; playing before
+        them it follows on its own (note says so), as follow=True does: meters the bars as Live plays through them
+        and touches nothing. "silent" lists the tracks that read silent, silent_why why the set says some are not
+        heard; a track in a loud group that reads silent while the set says it is heard is listed under
+        "unreliable" instead: the meter failed, so record it (dj produce record) for its level.
 
         Examples:
           live_meters("49-64")                                  -> the drop: what is loudest, what pumps how much
@@ -603,10 +693,7 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         """
         from MCP_Server import meters as M
 
-        try:
-            s = M.analyse(M.run(get_ableton_connection(), bars, follow=follow, tracks=tracks), tracks, kick)
-        except M.MetersError as e:
-            raise ToolError(str(e)) from e
+        s = run(lambda: live.meters(bars, tracks=tracks, follow=follow, kick=kick))
         return out(M.concise(s) if response_format == "concise" else s)
 
     @mcp.tool(annotations=_write("Anything else in Live's object model", destructive=True, idempotent=False))
@@ -631,20 +718,8 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
           live_lom("call", path="tracks[BASS MID].delete_device", args=[2])
           live_lom("batch", ops=[{"op": "call", "path": "undo"}, {"op": "get", "path": "tracks[PAD].devices.name"}])
         """
-        if op == "batch":
-            if not ops:
-                raise ToolError("batch needs ops")
-            return out(call("lom_batch", ops=ops, continue_on_error=continue_on_error))
-        if not path:
-            raise ToolError(f"{op} needs path")
-        if op == "get":
-            return out(call("lom_get", path=path, fields=fields))
-        if op == "set":
-            if value is None and not value_path:
-                raise ToolError("set needs value (or value_path to assign another object)")
-            body = {"path": path, **({"value_path": value_path} if value_path else {"value": value})}
-            return out(call("lom_set", **body))
-        return out(call("lom_call", path=path, args=args or []))
+        return out(run(lambda: live.lom(op, path=path, value=value, value_path=value_path, args=args, fields=fields,
+                                        ops=ops, continue_on_error=continue_on_error)))
 
     @mcp.tool(annotations=_write("Reload the Remote Script handlers", destructive=False, idempotent=True))
     def live_reload_handlers(ctx: Context) -> str:
