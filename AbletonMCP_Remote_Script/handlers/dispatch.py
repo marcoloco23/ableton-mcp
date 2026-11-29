@@ -1569,12 +1569,14 @@ def _lom_category(name, p):
     if name == "lom_get":
         return None
     if name == "lom_batch":
-        reg, out = _get_registry(), set()
-        for op in p.get("ops") or []:
+        reg, out, ops = _get_registry(), set(), p.get("ops") or []
+        for op in ops:
             n = op.get("op") if isinstance(op, dict) else None
             n = n if n in reg else "lom_%s" % n
             out |= categories(n, op) if n in reg else {"edit"}
-        return out or {"edit"}
+        # A batch of reads is a read (29.11.2026: it took the lease, so `dj produce checklist` was refused while
+        # the MCP server held it). Only an empty or unreadable batch stays an edit.
+        return (out or None) if ops else {"edit"}
     try:
         steps = lom.parse_path(str(p.get("path", "")))
     except ValueError:

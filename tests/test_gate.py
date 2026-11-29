@@ -523,3 +523,38 @@ def test_record_many_with_no_safety_file_ends_with_no_rec_track():
 
 def test_script_info_says_a_connection_may_delete_what_it_made():
     assert dispatch.execute("script_info", {}, demo_song(), Ctrl())["owned_deletes"] is True
+
+
+def test_a_batch_of_reads_is_a_read_and_leaves_the_lease_alone():
+    """29.11.2026: `dj produce checklist` (one lom_batch of gets and live_overview) was refused "Live is busy"
+    while the MCP server held the lease: an all-read batch counted as an edit."""
+    reads = {"ops": [{"op": "get", "path": "tempo"}, {"op": "live_overview", "response_format": "detailed"},
+                     {"op": "get", "path": "tracks", "fields": ["name"]}]}
+    assert dispatch.categories("lom_batch", reads) == set()
+    assert dispatch.categories("lom_batch", {"ops": []}) == {"edit"}
+    assert dispatch.categories("lom_batch", {"ops": [{"op": "get", "path": "tempo"},
+                                                    {"op": "set", "path": "tempo", "value": 130}]}) == {"edit"}
+    dispatch.gate("live_set", {"changes": [{"target": "tempo", "value": 130}]}, "c1")   # c1 holds the lease
+    assert dispatch.gate("lom_batch", reads, "c2")[0] == "lom_batch"                     # c2 still reads
+
+
+def test_a_lease_refusal_is_waited_out_and_other_errors_are_not(monkeypatch):
+    """29.11.2026: CLIs died on "holds the write lease" though it frees in 30 s; the refusal means nothing was done."""
+    from MCP_Server import connection as C
+    conn = C.AbletonConnection.__new__(C.AbletonConnection)
+    calls = []
+
+    def once(name, params=None, timeout=None):
+        calls.append(name)
+        if len(calls) < 3:
+            raise C.AbletonError("Refused: Live is busy. Another connection (c2) holds the write lease: x")
+        return {"ok": True}
+    monkeypatch.setattr(conn, "_send_once", once, raising=False)
+    monkeypatch.setattr(C, "LEASE_RETRY_S", 0.0)
+    assert conn.send_command("lom_get", {"path": "tempo"}) == {"ok": True} and len(calls) == 3
+
+    def boom(name, params=None, timeout=None):
+        raise C.AbletonError("no track 'X'")
+    monkeypatch.setattr(conn, "_send_once", boom, raising=False)
+    with pytest.raises(C.AbletonError, match="no track"):
+        conn.send_command("lom_get", {"path": "tracks[X]"})

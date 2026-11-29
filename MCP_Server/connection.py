@@ -6,6 +6,9 @@ import socket
 from dataclasses import dataclass
 from typing import Any, Dict
 
+LEASE_WAIT_S = 45.0   # the lease frees after 30 s without a command
+LEASE_RETRY_S = 3.0
+
 logger = logging.getLogger("AbletonMCPServer")
 
 
@@ -91,6 +94,21 @@ class AbletonConnection:
         return self.info
 
     def send_command(self, command_type: str, params: Dict[str, Any] = None, timeout: float = None) -> Dict[str, Any]:
+        """Send one command. A refusal because another connection holds the write lease is waited out (29.11.2026:
+        `dj produce record` and `checklist` died on it while the MCP server held the lease, which frees after 30 s
+        idle). The refusal guarantees nothing was done, so resending is safe; other errors raise at once."""
+        import time
+        deadline = time.time() + LEASE_WAIT_S
+        while True:
+            try:
+                return self._send_once(command_type, params, timeout)
+            except AbletonError as e:
+                if "holds the write lease" not in str(e) or time.time() >= deadline:
+                    raise
+                logger.info("Live is busy (write lease held elsewhere); retrying in %.0f s", LEASE_RETRY_S)
+                time.sleep(LEASE_RETRY_S)
+
+    def _send_once(self, command_type: str, params: Dict[str, Any] = None, timeout: float = None) -> Dict[str, Any]:
         """Send a command to Ableton and return the response; wait up to ``timeout`` seconds for it."""
         if not self.sock and not self.connect():
             raise NotSent("Not connected to Ableton")
@@ -121,7 +139,7 @@ class AbletonConnection:
             "switch_to_view", "record_arrangement_clip",
         ]
         wait = timeout or 15.0  # what receive_full_response always waited
-        logger.info(f"Sending command: {command_type} with params: {params}")
+        logger.info(f"Sending command: {command_type} with params: {str(params)[:300]}")
         try:
             self.sock.sendall(json.dumps(command).encode("utf-8"))
         except OSError as e:
