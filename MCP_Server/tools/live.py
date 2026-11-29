@@ -322,8 +322,14 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
 
         Example:
           live_save()   -> {"saved": ".../2026-11-28 — Stank Face.als", "at": "13:37:02"}"""
-        import live_save as saver
-        return out(saver.save())
+        # 29.11.2026: `import live_save` worked only with MCP_Server/ on sys.path (the tests' hack); the installed
+        # server has just the package, so the tool could not import at all.
+        from MCP_Server import live_save as saver
+
+        try:
+            return out(saver.save(call("lom_get", path="file_path").get("value")))
+        except RuntimeError as e:
+            raise ToolError(str(e)) from e
 
     @mcp.tool(annotations=_write("Create, duplicate, delete or rename tracks", destructive=True, idempotent=False))
     def live_tracks(ctx: Context, action: Literal["create", "duplicate", "delete", "rename"], track: str | None = None,
