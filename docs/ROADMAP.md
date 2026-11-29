@@ -356,6 +356,11 @@ These changes touch `__init__.py`, which cannot be hot-reloaded. Ship them toget
 - **How:** SRV, in the style of LiveMCP: https://github.com/alaarab/livemcp.
 - **Tests:** FL with a fake ctx.
 
+**W2.x Device guides (done 29.11.2026).**
+- **What:** `live_device_guide(device, role=None)` returns `docs/devices/<device>.md`, or one role's recipe and the device's pitfalls; with no device it lists the ~43 stock devices covered.
+- **Why:** on 29.11 Arpeggiator and Erosion were set by guesswork ("if you don't have basic understanding of plugins and how to use them it's not going to work", Marc). The same evening `live_set` mapped `"1/16"` on Arpeggiator Synced Rate to 1/128: stepped menus Live does not call quantized are now matched by their shown text at every step.
+- **Next:** when a device is read with `live_track`, add its parameters to `docs/devices/_sources/live12_params.json` and clear the guide's UNCONFIRMED names; add a guide for every new stock device a track uses.
+
 ### Wave 3: ears, sound identity, composition-scale tools (L)
 
 **W3.1 Mac White Ears: an M4L meter + capture device (L).**

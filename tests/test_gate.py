@@ -321,7 +321,8 @@ def test_mcp_tool_names_resolve_to_their_commands():
 
 
 def test_server_side_tools_say_where_they_run():
-    for name, where in (("live_save", "osascript"), ("live_automation", "saved .als"), ("live_memory", "macOS")):
+    for name, where in (("live_save", "osascript"), ("live_automation", "saved .als"), ("live_memory", "macOS"),
+                        ("live_device_guide", "docs/devices")):
         with pytest.raises(ValueError, match=where):
             dispatch.resolve(name, {})
     with pytest.raises(ValueError, match="saved=True"):

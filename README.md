@@ -123,7 +123,7 @@ Once the config file has been set on Claude, and the remote script is running in
 
 ## Tools
 
-Twenty-one `live_*` tools, each a whole job in one round trip (`MCP_Server/tools/live.py`; each runs
+The `live_*` tools, each a whole job in one round trip (`MCP_Server/tools/live.py`; each runs
 inside Live as the socket command of the same name, `AbletonMCP_Remote_Script/handlers/live.py`).
 The conventions are stated once, in the server's instructions:
 
@@ -163,9 +163,20 @@ The conventions are stated once, in the server's instructions:
 | `live_meters(bars, tracks, follow, kick, response_format)` | Levels without recording: plays the bars once and samples every track's, group's, return's and the master's post-fader meter inside Live (on its own clock, 20-30 a second), then stops and puts the playhead back. Per track level (mean), peak and an envelope per beat in dB on Live's meter scale (the fader's; not LUFS), in the mixer's hierarchy, loudest first; a track with Kickstart or a sidechained compressor gets its pump (dip per kick, time until back within 1 dB; median and IQR over the kicks it sounds across, not measurable when that is under half) against the kick group. Refused while anything is soloed; when the transport already plays before the bars it follows (refused inside or past them). A track in a loud group that reads silent while the set says it is heard is listed as `unreliable` ("record it"), each silent one with why (`MCP_Server/meters.py`) |
 | `live_lom(op, path, …)` | Escape hatch: get / set / call / batch on Live's object model by path, with names in brackets: `tracks[BASS MID].devices[EQ Eight].parameters`, `tracks[SUB].arrangement_clips[@113]` |
 | `live_reload_handlers()` | Reload the Remote Script after `deploy.sh` |
+| `live_device_guide(device, role)` | How to use a stock device (server-side, Live untouched): what it is for, every control by the name `live_set` takes, starting values by role (`stab`, `pad`, `chord-chop`, `arp`, `dub-throw`, …), pro settings from the checked lessons, pitfalls; no device lists the devices covered. See below |
 
 The older index-based socket commands (`get_device_parameters`, `create_clip`, …) still answer for
 scripts that use them; they no longer have MCP tools. Tests run without Live: `uv run pytest tests`.
+
+### Device guides (docs/devices/)
+
+`docs/devices/<device>.md` is a guide per Live 12 stock device (Simpler, Arpeggiator, Auto Filter, Echo, Roar, …),
+returned by `live_device_guide`. Each has the controls by the name Live's API gives them, recipes by role with
+values as Live shows them, on-screen pro settings from the project's checked lessons (`dj learn find`, with
+citations), and traps such as stepped menus Live does not call quantized. Parameter names come from Live 12 itself
+(`docs/devices/_sources/live12_params.json`: Live's control-surface bank map plus parameters read from the open set);
+what a control does comes from the Live 12 manual, cited per file; anything not confirmed is marked UNCONFIRMED.
+Template and conventions: `docs/devices/README.md`.
 
 ### macwhite additions (handlers/dispatch.py)
 
