@@ -380,6 +380,12 @@ class Song:
         for t in self.tracks:
             t.clip_slots.insert(i, Slot())
 
+    def duplicate_scene(self, i):
+        import copy
+        self.scenes.insert(i + 1, Scene(self.scenes[i].name))
+        for t in self.tracks:
+            t.clip_slots.insert(i + 1, copy.copy(t.clip_slots[i]))
+
     def delete_scene(self, i):
         del self.scenes[i]
         for t in self.tracks:

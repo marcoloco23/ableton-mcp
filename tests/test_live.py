@@ -516,3 +516,18 @@ def test_browser_find_stops_on_time_and_says_so(song, monkeypatch):
     monkeypatch.setattr(live, "FIND_SECONDS", -1.0)
     r = live.browser_find(song, {"contains": "wurly"}, SimpleNamespace(application=lambda: SimpleNamespace(browser=browser)))
     assert r["matches"] == [] and r["searched"] == 1 and r["stopped"].startswith("after -1 s")
+
+
+# --- live_scenes duplicate -------------------------------------------------------------------
+
+def test_scenes_duplicate_copies_every_clip_below_and_names_it(song):
+    first = [t.clip_slots[0] for t in song.tracks]
+    r = run(live.scenes, song, action="duplicate", scene=1, name="Intro B")
+    assert r["scene"] == 2 and r["from"] == 1
+    assert [s.name for s in song.scenes][:3] == ["Intro", "Intro B", "Groove"]
+    assert [t.clip_slots[1].clip for t in song.tracks] == [s.clip for s in first]
+
+
+def test_scenes_duplicate_without_name_keeps_the_name(song):
+    run(live.scenes, song, action="duplicate", scene="Groove")
+    assert [s.name for s in song.scenes] == ["Intro", "Groove", "Groove"]
