@@ -114,3 +114,21 @@ def test_a_reload_replaces_the_old_pump_and_stops_its_timer(monkeypatch):
     c._mcp_pump = Old()
     pump.install(c)
     assert Old.stopped and isinstance(c._mcp_pump, pump.Pump) and c.schedule_message == c._mcp_pump.schedule
+
+
+def test_a_task_with_its_own_deadline_waits_that_long_and_its_caller_hears_when_it_is_dropped():
+    """29.11.2026 (critique G): a long job queued behind another long one was dropped at STALE_S in silence."""
+    r, done, told = Rig(), [], []
+
+    def task():
+        done.append(1)
+    task.deadline, task.label = 59.0, "live_batch"
+    task.dropped = lambda waited: told.append(round(waited))
+    r.pump.schedule(0, task)
+    r.now = pump.STALE_S + 1  # past the default, inside its own
+    r.timer.fn()
+    assert done == [1] and told == []
+    r.pump.schedule(0, task)
+    r.now += 60
+    r.timer.fn()
+    assert done == [1] and told == [60] and "live_batch" in r.logged[-1]
