@@ -129,14 +129,31 @@ def test_a_solo_refuses_before_anything_plays(song_and_live):
     assert not song.is_playing and live._METERS.get("state") != "running"
 
 
-def test_a_playing_transport_is_refused_unless_follow_which_leaves_it_alone(song_and_live):
+def test_a_transport_playing_inside_the_bars_is_refused_and_before_them_it_follows(song_and_live):
+    """24-29.11.2026: "stop playback first" sent the assistant to slow real-time takes (roadmap W1.13)."""
+    song, live_ = song_and_live
+    song.is_playing, song.current_song_time = True, 9.0  # bar 3: inside the bars
+    with pytest.raises(RuntimeError, match="The transport is playing \\(bar 3.25\\), inside or past bars 3-6"):
+        start(song, live_)
+    song.current_song_time = 6.0  # bar 2: before them
+    s, _ = measure(song, live_)
+    assert s["state"] == "done" and s["beats_measured"] == 16 and s["note"].startswith("the transport was playing")
+    assert song.is_playing and song.current_song_time >= 24.0  # still playing, never moved back
+    assert "Note: the transport was playing before the bars" in M.render(s)
+
+
+def test_follow_leaves_a_playing_transport_alone(song_and_live):
     song, live_ = song_and_live
     song.is_playing = True
-    with pytest.raises(RuntimeError, match="The transport is playing .* pass follow"):
-        start(song, live_)
     s, _ = measure(song, live_, follow=True)
-    assert s["state"] == "done" and s["beats_measured"] == 16
-    assert song.is_playing and song.current_song_time >= 24.0  # still playing, never moved back
+    assert s["state"] == "done" and "note" not in s and song.is_playing
+
+
+def test_a_loop_that_turns_back_before_the_bars_is_refused(song_and_live):
+    song, live_ = song_and_live
+    song.is_playing, song.loop_length = True, 8.0  # bars 1-2 loop; bars 3-6 never come
+    with pytest.raises(RuntimeError, match="Live's loop \\(bars 1-2\\) turns back before bars 3-6"):
+        start(song, live_)
 
 
 def test_an_unknown_track_is_refused_before_anything_plays(song_and_live):
@@ -273,3 +290,99 @@ def test_pump_is_the_median_over_the_kicks_a_track_sounds_across_and_its_spread_
     assert all(d["dip_db"] > 0 for d in p["dips"])
     line = next(line for line in M.render(s).splitlines() if line.startswith("PAD"))
     assert "pump 6.0 dB on 24 of 32 kicks, back within 1 dB after" in line and "(16 of" not in line
+
+
+# --- meters you can trust (roadmap W1.13, 29.11.2026) ----------------------------------------
+# 24.11 and 28-29.11.2026: tracks inside groups read "silent" that were heard, and the assistant fell back to slow
+# real-time takes.
+
+@pytest.fixture
+def grouped_set():
+    from fake_live import Clip, Note
+
+    drums = Track("🥁 DRUMS", audio=True)
+    drums.is_foldable = True
+    kick = Track("KICK", [Device("Drum Rack", type=1)], [Clip("kick", 8.0, 24.0, [Note(36, k, 0.25) for k in range(16)])])
+    clap = Track("CLAP", [Device("Simpler", type=1)], [Clip("clap", 8.0, 24.0, [Note(39, 1.0, 0.25)])])
+    rim = Track("RIM", [Device("Simpler", type=1)])  # nothing to play in the bars
+    for t in (kick, clap, rim):
+        t.is_grouped, t.group_track = True, drums
+    song = Song([drums, kick, clap, rim], [])
+    silent = lambda t: (0.0, 0.0)
+    live_ = MeterTransport(song, {drums: kick_meter, kick: silent, clap: silent, rim: silent})
+    yield song, live_
+    live._METERS.clear()
+
+
+def kick_meter(beat):
+    return kick(beat)
+
+
+def test_a_grouped_track_heard_in_the_set_that_reads_silent_is_reported_unreliable_not_silent(grouped_set):
+    song, live_ = grouped_set
+    song.tracks[2].mute = True  # CLAP: silent, and the set says why
+    s, _ = measure(song, live_)
+    assert s["unreliable"] == {"KICK": "its meter read silent while its group read loud, and the set says it plays in "
+                                       "these bars and reaches the master: record it (dj produce record) for its level"}
+    assert s["silent"] == ["CLAP", "RIM", "Master"] and s["silent_why"] == {"CLAP": "track muted"}
+    text = M.render(s)
+    assert "Silent: CLAP (track muted), RIM, Master" in text
+    assert "Meter unreliable: KICK: its meter read silent while its group read loud" in text
+
+
+def test_the_set_is_read_only_when_a_grouped_track_reads_silent_under_a_loud_group(grouped_set, monkeypatch):
+    song, live_ = grouped_set
+    read = []
+    monkeypatch.setattr(live, "Sound", lambda song: read.append(1) or (_ for _ in ()).throw(AssertionError("read")))
+    live_.meters[song.tracks[0]] = lambda t: (0.0, 0.0)  # the group is silent too: nothing to check
+    s, _ = measure(song, live_)
+    assert read == [] and "unreliable" not in s and "check_error" not in s
+
+
+def test_a_failing_check_leaves_the_samples_standing(grouped_set, monkeypatch):
+    song, live_ = grouped_set
+
+    def broken(song):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(live, "Sound", broken)
+    s, _ = measure(song, live_)
+    assert s["state"] == "done" and s["check_error"] == "the silent-track check failed: boom" and "KICK" in s["silent"]
+
+
+def test_tracks_keeps_a_named_groups_tracks_when_the_group_itself_reads_silent():
+    """The groups were looked up among the loud rows only: a group that read silent dropped its loud tracks."""
+    scale = [None] + [round(-60 + 0.6 * k, 2) for k in range(1, 101)]
+    row = lambda name, kind, group, v: {"name": name, "kind": kind, "group": group, "l": [v] * 4, "r": [v] * 4}
+    raw = {"scale": scale, "beats": [0.0, 1.0, 2.0, 3.0], "from_beat": 0.0, "to_beat": 4.0, "tempo": 124.0,
+           "bars": "1", "state": "done", "tracks": [
+               {"name": "🥁 DRUMS", "kind": "group", "silent": True}, row("KICK", "track", "🥁 DRUMS", 0.8),
+               {"name": "CLAP", "kind": "track", "group": "🥁 DRUMS", "silent": True}, row("PAD", "track", None, 0.5)]}
+    s = M.analyse(raw, ["🥁 drums"])  # any case, as Live's names are matched
+    assert [r["name"] for r in s["tracks"]] == ["KICK"] and s["silent"] == ["🥁 DRUMS", "CLAP"]
+    assert M.analyse(raw, ["🥁️  DRUMS"])["silent"] == ["🥁 DRUMS", "CLAP"]  # a variation selector, two spaces
+
+
+def test_a_job_from_a_set_closed_since_is_not_served(song_and_live):
+    """Live makes a new control surface when a set is opened; this module, and the last job, live on."""
+    song, live_ = song_and_live
+    measure(song, live_)
+    again = MeterTransport(song, {})  # the control surface of the set as reopened
+    view = dispatch.execute("live_meters", {"action": "status"}, song, again)
+    assert view == {"state": "idle", "stale": "the last meters job (bars 3-6) ran on a set closed since (reopened, or "
+                                              "another set opened): its samples are not served"}
+    assert dispatch.execute("live_meters", {"action": "status"}, song, again) == {"state": "idle"}
+
+
+def test_a_job_cut_short_by_a_reopen_does_not_block_the_next_one(song_and_live):
+    song, live_ = song_and_live
+    start(song, live_)  # running; the set is reopened before Live plays it
+    other = Song([Track("PAD", audio=True)], [])
+    again = MeterTransport(other, {other.tracks[0]: hat})
+    assert dispatch.execute("live_meters", {"action": "start", "bars": "3-6"}, other, again)["state"] == "running"
+    live_.run()  # the old job's ticks, run while the new one runs, leave it alone
+    assert dispatch.execute("live_meters", {"action": "status"}, other, again)["state"] == "running"
+    assert song.current_song_time == 6.0 or not song.is_playing
+    again.run()
+    assert dispatch.execute("live_meters", {"action": "status"}, other, again)["state"] == "done"
+    live_.run()  # a tick of the old job, if Live ever ran it, finds it gone and stops
+    assert dispatch.execute("live_meters", {"action": "status"}, other, again)["state"] == "done"

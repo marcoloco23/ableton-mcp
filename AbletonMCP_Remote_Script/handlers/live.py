@@ -1855,26 +1855,80 @@ def _meter_scale(song):
     return out
 
 
+def _same_set(song, ctrl):
+    """The job in _METERS ran on the set open now. Live makes a new control surface (ctrl) when a set is opened,
+    while this module, and _METERS with it, lives on: after a reopen, status served the old set's samples and a
+    job cut short by the reopen stayed "running", refusing every new start (roadmap W1.13, 29.11.2026)."""
+    if _METERS.get("ctrl") is not ctrl:
+        return False
+    try:
+        return bool(_METERS.get("song") == song)
+    except Exception:  # the old set's Song is gone
+        return False
+
+
+def _meter_check(song, rows, job, a, b):
+    """The self-check after a job: a track inside a group that read loud, reading silent itself, is looked up in the
+    set (Sound.listen over the bars). Where the set says it plays there and reaches the master, its row says
+    "unreliable": the meter, not the track, is silent (24.11 and 28-29.11.2026, tracks in groups read silent that
+    were heard; why Live's meter stays at 0 there is UNCONFIRMED: a folded group is the suspect). Where the set says
+    why it is not heard, its row says why. Sound is read only when there is such a track."""
+    names = [row["name"] for _, row in rows]
+    loud = set(n for k, n in enumerate(names) if any(job["l"][k]) or any(job["r"][k]))
+    by = dict((row["name"], row) for _, row in rows)
+
+    def under_loud_group(row):
+        g, seen = row.get("group"), set()
+        while g is not None and g not in seen:
+            if g in loud:
+                return True
+            seen.add(g)
+            g = by.get(g, {}).get("group")
+        return False
+
+    todo = [row for _, row in rows if row["kind"] == "track" and row["name"] not in loud and under_loud_group(row)]
+    if not todo:
+        return
+    h = Sound(song).listen(a, b)
+    heard, why = set(r["track"] for r in h["heard"]), dict((r["track"], r["why"]) for r in h["silent"])
+    for row in todo:
+        if row["name"] in heard:
+            row["unreliable"] = ("its meter read silent while its group read loud, and the set says it plays in "
+                                 "these bars and reaches the master: record it (dj produce record) for its level")
+        elif row["name"] in why:
+            row["why"] = why[row["name"]]
+
+
 def meters(song, p, ctrl):
     """action start | status | stop.
 
     start {bars: "49-64", follow: false, tracks: [names]}: plays the bars once (one bar of pre-roll) and samples
-    every meter while the playhead is inside them (and the beat before); returns at once. Refused while anything is soloed, while the
-    transport plays (unless follow, which samples as Live plays through the bars and touches nothing), and while
-    a meters or automate job runs. tracks are only checked to exist, before anything plays. Afterwards the
-    transport is stopped and the playhead and loop switch are put back (with follow, nothing was touched).
-    status: the state, and when the job has ended (done, stopped, error) every sample.
+    every meter while the playhead is inside them (and the beat before); returns at once. Refused while anything is
+    soloed, while the transport plays inside or past the bars (playing before them, it follows: samples as Live plays
+    through the bars and touches nothing, as follow does), while Live's loop would turn back before the bars, and
+    while a meters or automate job runs. tracks are only checked to exist, before anything plays. Afterwards the
+    transport is stopped and the playhead and loop switch are put back (with follow, nothing was touched), and a
+    track in a loud group that read silent is checked against the set (_meter_check).
+    status: the state, and when the job has ended (done, stopped, error) every sample; a job that ran on a set
+    closed since is not served (_same_set).
     stop: ends a running job now, puts everything back, and returns what it has.
     """
     action = p.get("action", "status")
+    if action not in ("start", "status", "stop"):
+        raise ValueError("action is start, status or stop, not '%s'" % action)
+    if _METERS.get("state", "idle") != "idle" and not _same_set(song, ctrl):
+        stale = ("the last meters job (bars %s) ran on a set closed since (reopened, or another set opened): its "
+                 "samples are not served" % _METERS.get("bars"))
+        _METERS.clear()
+        _METERS["state"] = "idle"  # a tick of the old job still scheduled sees this and stops
+        if action != "start":
+            return {"state": "idle", "stale": stale}
     if action == "status":
         return _meters_view()
     if action == "stop":
         if _METERS.get("state") == "running":
             _METERS["finish"]("stopped on request")
         return _meters_view()
-    if action != "start":
-        raise ValueError("action is start, status or stop, not '%s'" % action)
     if _METERS.get("state") == "running":
         raise RuntimeError("meters is already running (bars %s); live_meters(action='stop') ends it" % _METERS["bars"])
     from . import dispatch
@@ -1889,13 +1943,23 @@ def meters(song, p, ctrl):
                            % ", ".join("'%s'" % n for n in soloed))
     follow = bool(p.get("follow"))
     now = song.current_song_time
+    note = None
     if song.is_playing and not follow:
-        raise RuntimeError("The transport is playing (bar %g). meters plays the bars itself and would take the "
-                           "playhead away; stop playback first, or pass follow to meter as Live plays."
-                           % lom.bar_of(song, now))
+        if now >= a:
+            raise RuntimeError("The transport is playing (bar %g), inside or past bars %s. meters plays the bars itself "
+                               "and would take the playhead away; stop playback first, or start it before the bars "
+                               "to meter as Live plays through them." % (lom.bar_of(song, now), lom.bars_text(song, a, b)))
+        # 24-29.11.2026: "stop playback first" sent the assistant to slow real-time takes; before the bars, follow
+        follow, note = True, ("the transport was playing before the bars, so this meters as Live plays through them "
+                              "(follow): nothing was moved")
     if follow and now >= b:
         raise RuntimeError("The playhead is at bar %g, past bars %s; follow meters as Live plays through them."
                            % (lom.bar_of(song, now), lom.bars_text(song, a, b)))
+    loop_end = song.loop_start + song.loop_length
+    if follow and song.loop and song.loop_start <= now < loop_end <= a + 1e-6:
+        raise RuntimeError("Live's loop (bars %s) turns back before bars %s, so the playhead never gets there; switch "
+                           "the loop off or move it" % (lom.bars_text(song, song.loop_start, loop_end),
+                                                        lom.bars_text(song, a, b)))
     rows = _meter_rows(song)
     beats_s = 60.0 / song.tempo
     start = max(0.0, a - lom.beats_per_bar(song))
@@ -1913,12 +1977,15 @@ def meters(song, p, ctrl):
             job["l"][k].append(round(trk.output_meter_left, 3))
             job["r"][k].append(round(trk.output_meter_right, 3))
 
+    def mine():  # this job, still running: a tick of a job from a set closed since must not touch the next one
+        return _METERS.get("job") is job and _METERS.get("state") == "running"
+
     def on_meter():
-        if _METERS.get("state") == "running" and job["phase"] == "sample":
+        if mine() and job["phase"] == "sample":
             sample()
 
     def finish(why=None, error=None):
-        if _METERS.get("state") != "running":
+        if not mine():
             return
         _METERS["state"] = "error" if error else ("stopped" if why else "done")
         problems = []
@@ -1932,9 +1999,14 @@ def meters(song, p, ctrl):
             except Exception as e:
                 problems.append(str(e))
         _METERS.update({"why": why, "error": error, "cleanup_errors": problems})
+        if not error:
+            try:
+                _meter_check(song, rows, job, a, b)
+            except Exception as e:  # the samples stand without it
+                _METERS["check_error"] = "the silent-track check failed: %s" % e
 
     def tick():
-        if _METERS.get("state") != "running":
+        if not mine():
             return
         try:
             t = song.current_song_time
@@ -1960,6 +2032,7 @@ def meters(song, p, ctrl):
 
     _METERS.clear()
     _METERS.update({"state": "running", "bars": lom.bars_text(song, a, b), "from_beat": a, "to_beat": b,
+                    "song": song, "ctrl": ctrl, "note": note,
                     "tempo": song.tempo, "beats_per_bar": lom.beats_per_bar(song), "follow": follow, "rows": [r for _, r in rows], "job": job,
                     "finish": finish, "scale": _meter_scale(song), "timeout_s": round(span_s + _MARGIN_S, 1),
                     "warning": ("Back to Arrangement is lit: some tracks play Session clips, not the arrangement"
@@ -1981,7 +2054,7 @@ def _meters_view():
     out = {"state": m["state"], "bars": m["bars"], "tempo": m["tempo"], "beats_per_bar": m["beats_per_bar"],
            "follow": m["follow"],
            "samples": len(job["beats"]), "timeout_s": m["timeout_s"]}
-    for key in ("warning", "why", "error", "cleanup_errors"):
+    for key in ("note", "warning", "why", "error", "cleanup_errors", "check_error"):
         if m.get(key):
             out[key] = m[key]
     if m["state"] != "running":

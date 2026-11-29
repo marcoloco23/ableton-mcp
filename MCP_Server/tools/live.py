@@ -625,8 +625,11 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         in dB on each kick and how long until it is back within 1 dB, against the kick group (else the kick track;
         or `kick`); the median over the kicks the track sounds across, with the IQR of the dips, and "not
         measurable" when it sounds across fewer than half (a sparse bass: its gaps are not a duck). tracks narrows the answer (a group brings its tracks); every track is metered either way.
-        Refused while anything is soloed, and while the transport plays unless follow=True, which meters the bars
-        as Live plays through them and touches nothing.
+        Refused while anything is soloed, and while the transport plays inside or past the bars; playing before
+        them it follows on its own (note says so), as follow=True does: meters the bars as Live plays through them
+        and touches nothing. "silent" lists the tracks that read silent, silent_why why the set says some are not
+        heard; a track in a loud group that reads silent while the set says it is heard is listed under
+        "unreliable" instead: the meter failed, so record it (dj produce record) for its level.
 
         Examples:
           live_meters("49-64")                                  -> the drop: what is loudest, what pumps how much

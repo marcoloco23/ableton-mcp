@@ -161,8 +161,8 @@ def analyse(raw: dict, tracks: list[str] | None = None, kick: str | None = None)
         row = {"name": t["name"], "kind": t["kind"], "group": t.get("group"), "pump_devices": t.get("pump")}
         sent = not t.get("silent")  # Live sends no samples for a track silent throughout
         l, r = [t["l"][i] for i in inside] if sent else [], [t["r"][i] for i in inside] if sent else []
-        if not any(l) and not any(r):
-            rows.append(dict(row, silent=True))
+        if not any(l) and not any(r):  # Live's self-check says when that is the meter's fault, or why (_meter_check)
+            rows.append(dict(row, silent=True, **{k: t[k] for k in ("unreliable", "why") if t.get(k)}))
             continue
         mid = [(x + y) / 2 for x, y in zip(l, r)]
         per = [[] for _ in range(n_beats)]
@@ -182,32 +182,52 @@ def analyse(raw: dict, tracks: list[str] | None = None, kick: str | None = None)
         if not r.get("pump_devices"):
             r.pop("pump_devices", None)
     heard = [r for r in rows if not r.get("silent")]
+    quiet = [r for r in rows if r.get("silent")]
     if tracks:
-        heard = _only(heard, tracks)
+        heard, quiet = _only(heard, tracks, rows), [r for r in quiet if r["name"] in _named(rows, tracks)]
     seconds = (beats[-1] - beats[0]) * spb if len(beats) > 1 else 0.0
-    return {"bars": raw["bars"], "tempo": raw["tempo"], "state": raw["state"], "why": raw.get("why"),
+    out = {"bars": raw["bars"], "tempo": raw["tempo"], "state": raw["state"], "why": raw.get("why"),
             "warning": raw.get("warning"), "samples": len(inside),
             "per_second": round((len(beats) - 1) / seconds, 1) if seconds else None,
             "beats_measured": len(set(slot)), "span_beats": n_beats, "beats_per_bar": per_bar,
             "kick": {"track": ref["name"], "kicks": len(kicks)} if ref else None,
             "tracks": _hierarchy(heard),
-            "silent": [r["name"] for r in rows if r.get("silent") and (not tracks or r["name"] in tracks)]}
+            "silent": [r["name"] for r in quiet if not r.get("unreliable")]}
+    why = {r["name"]: r["why"] for r in quiet if r.get("why")}
+    unreliable = {r["name"]: r["unreliable"] for r in quiet if r.get("unreliable")}
+    out.update({"silent_why": why} if why else {})
+    out.update({"unreliable": unreliable} if unreliable else {})
+    out.update({k: raw[k] for k in ("note", "check_error") if raw.get(k)})
+    return out
 
 
-def _only(rows: list[dict], names: list[str]) -> list[dict]:
-    """The named tracks, every track inside a named group, and the groups around them (as headers)."""
-    by = {r["name"]: r for r in rows}
-    want = {n.lower() for n in names}
+def _key(name: str) -> str:
+    """A name as compared: Unicode NFC, emoji variation selectors dropped ("🎸️" is "🎸"), spaces collapsed, any case."""
+    text = unicodedata.normalize("NFC", name).replace("\ufe0f", "").replace("\ufe0e", "")
+    return " ".join(text.split()).casefold()
 
-    def ancestors(r: dict) -> list[str]:
-        out, g = [], r.get("group")
-        while g in by:
-            out.append(g)
-            g = by[g].get("group")
-        return out
 
-    keep = {r["name"] for r in rows if r["name"].lower() in want or any(g.lower() in want for g in ancestors(r))}
-    keep |= {g for r in rows if r["name"] in keep for g in ancestors(r)}
+def _ancestors(by: dict[str, dict], r: dict) -> list[str]:
+    out, g = [], r.get("group")
+    while g in by and g not in out:
+        out.append(g)
+        g = by[g].get("group")
+    return out
+
+
+def _named(every: list[dict], names: list[str]) -> set[str]:
+    """The named tracks and every track inside a named group, the groups looked up among every row, silent or not."""
+    by, want = {r["name"]: r for r in every}, {_key(n) for n in names}
+    return {r["name"] for r in every if _key(r["name"]) in want or any(_key(g) in want for g in _ancestors(by, r))}
+
+
+def _only(rows: list[dict], names: list[str], every: list[dict] | None = None) -> list[dict]:
+    """The named tracks, every track inside a named group, and the groups around them (as headers). The groups are
+    looked up among every row (silent ones too): a group that read silent left its loud tracks out of the answer."""
+    every = rows if every is None else every
+    by = {r["name"]: r for r in every}
+    keep = _named(every, names)
+    keep |= {g for r in every if r["name"] in keep for g in _ancestors(by, r)}
     return [r for r in rows if r["name"] in keep]
 
 
@@ -287,6 +307,8 @@ def render(s: dict) -> str:
     lines = [head]
     if s["state"] != "done":
         lines.append(f"Ended early ({s['why']}): {s['beats_measured']} of {s['span_beats']} beats measured.")
+    if s.get("note"):
+        lines.append(f"Note: {s['note']}.")
     if s.get("warning"):
         lines.append(f"Warning: {s['warning']}")
     if s.get("kick"):
@@ -302,7 +324,10 @@ def render(s: dict) -> str:
             line += "  " + _pump_text(r)
         lines.append(line)
     if s["silent"]:
-        lines.append("Silent: " + ", ".join(s["silent"]))
+        why = s.get("silent_why", {})
+        lines.append("Silent: " + ", ".join(n + (f" ({why[n]})" if n in why else "") for n in s["silent"]))
+    for name, text in s.get("unreliable", {}).items():
+        lines.append(f"Meter unreliable: {name}: {text}.")
     return "\n".join(lines)
 
 
