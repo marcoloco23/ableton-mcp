@@ -19,6 +19,9 @@ INTERVAL_MS = 10
 YIELD_S = 0.001
 IDLE_S = 3.0
 STALE_S = 9.0      # a command older than this has no one waiting (the socket side gives up after 10 s): never run it late
+# A task may carry its own: task.deadline (seconds), and task.dropped(waited), called instead of it when it is past.
+# 29.11.2026: every task had STALE_S, so a long job (60 s on the socket side) queued behind another long one was
+# dropped at 9 s in silence; its caller waited the full minute and was told Live "may still be finishing it".
 
 
 class Pump(object):
@@ -50,9 +53,17 @@ class Pump(object):
                     break
                 when, task = self._waiting.popleft()
             ran = True
-            if self._clock() - when > STALE_S:  # whoever asked has given up; an edit that lands later is worse than none
+            waited = self._clock() - when
+            if waited > (getattr(task, "deadline", None) or STALE_S):  # whoever asked has given up; an edit that
+                dropped = getattr(task, "dropped", None)                # lands later is worse than none
                 if self._log:
-                    self._log("AbletonMCP pump: dropped a command that waited too long")
+                    self._log("AbletonMCP pump: dropped %s unrun after %.1f s" % (getattr(task, "label", "a command"), waited))
+                if dropped is not None:
+                    try:
+                        dropped(waited)  # the caller hears it now, not at its own timeout
+                    except Exception as e:
+                        if self._log:
+                            self._log("AbletonMCP pump: " + str(e))
                 continue
             try:
                 task()
