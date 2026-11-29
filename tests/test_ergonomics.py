@@ -3,7 +3,7 @@ transport switches and live_handback, locators that leave the playhead alone, cl
 and the browser search on Live's main thread."""
 import pytest
 
-from fake_live import Clip, Ctrl, Cue, Device, Param, Slot, Track, demo_song, live, lom, pan
+from fake_live import Clip, Ctrl, Device, Param, Slot, Track, demo_song, live, lom
 
 
 @pytest.fixture
