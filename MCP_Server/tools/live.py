@@ -9,6 +9,8 @@ live_load memory stop), timeouts and errors are the same for every caller, MCP o
 """
 
 import json
+import subprocess
+from pathlib import Path
 from typing import Any, Callable, Literal, TypedDict
 
 from mcp.server.fastmcp import Context
@@ -34,6 +36,35 @@ INSTRUCTIONS = """Ableton Live, the set that is open right now. Conventions ever
 """
 
 Format = Literal["concise", "detailed"]
+
+REPO = Path(__file__).resolve().parents[2]  # the checkout this server's code runs from
+
+
+def code_version(root: Path = REPO) -> tuple[str, str] | None:
+    """(HEAD commit, git tree of MCP_Server/ at HEAD) of the checkout; None outside a git checkout. The tree, not the
+    commit, says whether the server's code changed: a docs-only commit leaves it as it was."""
+    try:
+        r = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD", "HEAD:MCP_Server"], capture_output=True,
+                           text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = r.stdout.split()
+    return (lines[0], lines[1]) if r.returncode == 0 and len(lines) == 2 else None
+
+
+# Recorded once, when the server imports its tools: the code this process runs. 29.11.2026 (critique D): the session
+# had no live_save because the server process predated #39, and nothing said so.
+STARTED = code_version()
+
+
+def stale_server(started: tuple[str, str] | None = None, now: tuple[str, str] | None = None) -> str | None:
+    """A warning when the repo on disk holds other MCP_Server code than this process started with."""
+    started = started or STARTED
+    now = now or code_version()
+    if not started or not now or started[1] == now[1]:
+        return None
+    return (f"MCP server is older than the repo: it runs MCP_Server from {started[0][:7]}, the repo on disk is at "
+            f"{now[0][:7]} with other server code; restart the MCP server (/mcp reconnect) to get it")
 
 
 class Change(TypedDict):
@@ -90,7 +121,8 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         """The whole open set in one call: tempo, loop, the sections (from the locators) with the tracks
         heard in each, and every track with its group, mute/solo/arm/frozen flags, volume as shown,
         output, device names and the bars its clips cover; then return tracks and the master.
-        Read this before saying anything about the set.
+        Read this before saying anything about the set. When the repo on disk holds newer server code than this
+        MCP server runs, "server" comes first and says to restart the MCP server.
 
         What sounds where, as Live plays it: a track whose input is another track and whose monitor is In
         (or Auto while armed, where it plays no clip) says plays_via, input and monitor, and is heard
@@ -109,7 +141,11 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
           live_overview()                              -> what plays in BREAK, which tracks are muted
           live_overview(response_format="detailed")    -> every clip's name and bars
         """
-        return out(call("live_overview", response_format=response_format))
+        result = call("live_overview", response_format=response_format)
+        stale = stale_server()
+        if stale and isinstance(result, dict):
+            result = {"server": stale, **result}  # first, at the head
+        return out(result)
 
     @mcp.tool(annotations=_read("Audit the set before work"))
     def live_audit(ctx: Context) -> str:

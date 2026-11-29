@@ -304,3 +304,27 @@ def test_a_live_is_a_drop_in_for_a_raw_connection():
     assert live.send_command("lom_get", {"path": "tempo"}) == {"value": 124.0}
     assert conn.sent == [("lom_get", {"path": "tempo"}, 15.0)]
     assert live.script_info() == {}
+
+
+# critique D: the MCP server process going stale ---------------------------------------------------------------
+
+def test_code_version_reads_the_server_tree_of_this_checkout():
+    v = tools.code_version()
+    assert v is None or (len(v[0]) == 40 and len(v[1]) == 40)
+    assert tools.code_version(tools.REPO / "no such dir") is None
+
+
+def test_overview_warns_first_when_the_repo_has_other_server_code(monkeypatch):
+    started, now = ("a" * 40, "1" * 40), ("b" * 40, "2" * 40)
+    monkeypatch.setattr(tools, "STARTED", started)
+    monkeypatch.setattr(tools, "code_version", lambda root=None: now)
+    m = FastMCP("t")
+    tools.register(m, lambda: Conn({"live_overview": {"tempo": 124.0}}))
+    r = asyncio.run(m.call_tool("live_overview", {}))
+    body = json.loads(r[0][0].text if isinstance(r, tuple) else r[0].text)
+    assert list(body) == ["server", "tempo"]
+    assert "restart the MCP server" in body["server"] and "aaaaaaa" in body["server"] and "bbbbbbb" in body["server"]
+    assert tools.stale_server(started, ("c" * 40, "1" * 40)) is None  # a docs-only commit: same server tree
+    monkeypatch.setattr(tools, "code_version", lambda root=None: started)
+    r = asyncio.run(m.call_tool("live_overview", {}))
+    assert "server" not in json.loads(r[0][0].text if isinstance(r, tuple) else r[0].text)
