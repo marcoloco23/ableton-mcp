@@ -220,7 +220,8 @@ def test_transport_sets_what_is_given_and_reports(song):
 def test_locators_rename_add_and_refuse_while_playing(song):
     assert run(live.locators, song)["locators"] == [{"name": "INTRO", "bar": 17.0}, {"name": "GROOVE A", "bar": 49.0}]
     run(live.locators, song, action="set", locator="INTRO", name="INTRO 1")
-    assert run(live.locators, song, action="set", bar=97, name="BREAK") == {"pending": "set", "bar": 97.0}
+    r = run(live.locators, song, action="set", bar=97, name="BREAK")
+    assert (r["pending"], r["bar"], len(r["ids"])) == ("set", 97.0, 1)
     assert {"name": "BREAK", "bar": 97.0} in run(live.locators, song)["locators"]
     song.is_playing = True
     with pytest.raises(RuntimeError, match="stop playback"):

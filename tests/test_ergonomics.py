@@ -128,3 +128,172 @@ def test_a_batch_preview_checks_automation_too(song):
     r = dispatch.execute("live_batch", {"jobs": [{"do": "live_set", "override": True, "changes": [
         {"target": "BASS MID / volume", "value": "-6 dB"}]}], "preview": True}, song, Ctrl())
     assert r["preview"] == [["BASS MID / volume: 0.0 dB -> -6 dB"]]
+
+
+# --- W1.8 transport and session switches, live_handback, locators --------------------------------
+
+def song_settings(song):
+    """Live 12's song settings, as the LOM names them."""
+    song.clip_trigger_quantization, song.groove_amount, song.swing_amount = 4, 1.0, 0.0
+    song.root_note, song.scale_name, song.scale_names = 0, "Major", ["Major", "Minor", "Dorian"]
+    song.punch_in = song.punch_out = False
+    song.count_in_duration = 0
+    return song
+
+
+def test_transport_sets_song_settings_by_their_shown_names(song):
+    song_settings(song)
+    r = run(live.transport, song, launch_quantization="1/16", groove_amount="40 %", swing_amount=25, root="Bb",
+            scale="minor", punch_in=True, count_in="2 Bars")
+    assert (song.clip_trigger_quantization, song.groove_amount, song.swing_amount) == (11, 0.4, 0.25)
+    assert (song.root_note, song.scale_name, song.punch_in, song.count_in_duration) == (10, "Minor", True, 2)
+    assert (r["launch_quantization"], r["groove_amount"], r["swing_amount"], r["scale"], r["count_in"]) == (
+        "1/16", "40 %", "25 %", "A# Minor", "2 Bars")
+
+
+def test_transport_checks_every_setting_before_any_changes(song):
+    song_settings(song)
+    with pytest.raises(LookupError, match="no launch quantization '1 Bars'"):
+        run(live.transport, song, tempo=126, launch_quantization="1 Bars")
+    with pytest.raises(ValueError, match="groove amount is 0-130 %"):
+        run(live.transport, song, tempo=126, groove_amount="140 %")
+    assert song.tempo == 124.0
+    bare = demo_song()
+    with pytest.raises(ValueError, match="root: this Live has no root_note"):
+        run(live.transport, bare, root="F")
+
+
+def test_back_to_arrangement_stops_session_clips_then_follows_the_arrangement(song):
+    song.tracks[1].playing_slot_index, song.back_to_arranger = 1, True
+    assert "Back to Arrangement is lit: 'SERUM BASS' plays Session clips" in run(live.transport, song)["session"]
+    r = run(live.transport, song, back_to_arrangement=True)
+    assert song.stopped_clips == [0] and song.back_to_arranger is False and "session" not in r
+
+
+def test_transport_jumps_to_a_locator_while_stopped_only(song):
+    r = run(live.transport, song, locator="groove a")
+    assert song.current_song_time == 192.0 and r["position_bar"] == 49.0
+    song.is_playing = True
+    with pytest.raises(RuntimeError, match="stop first, or give position_bar"):
+        run(live.transport, song, locator="INTRO")
+    with pytest.raises(LookupError, match="no locator 'DROP 9'"):
+        run(live.transport, song, locator="DROP 9")
+
+
+def test_handback_puts_everything_right_and_deletes_only_the_recorders_tracks(song):
+    song.is_playing, song.record_mode, song.session_record = True, True, True
+    song.tracks[1].solo, song.tracks[0].arm = True, True
+    song.tracks.append(Track("REC SERUM BASS", audio=True))             # the recorder's
+    song.tracks.append(Track("REC VOX", audio=True))                    # no track VOX: not ours
+    keep = Track("REC BASS MID", [], [Clip("take", 0.0, 16.0)], audio=True)  # holds a clip: not ours
+    song.tracks.append(keep)
+    song.tracks.append(Track("CAND KEYS 1"))
+    song.scenes.append(type(song.scenes[0])("CANDIDATES 1"))
+    song.tracks[3].playing_slot_index, song.back_to_arranger = 0, True
+    r = run(live.handback, song)
+    assert r["fixed"] == ["stopped the transport", "Arrangement Record off", "Session Overdub off",
+                          "disarmed 'BASS MID'", "unsoloed 'SERUM BASS'", "deleted 'REC SERUM BASS'", "Back to Arrangement"]
+    names = [t.name for t in song.tracks]
+    assert "REC SERUM BASS" not in names and {"REC VOX", "REC BASS MID", "CAND KEYS 1"} <= set(names)
+    assert any("'CAND KEYS 1'" in x for x in r["left"]) and any("'CANDIDATES 1'" in x for x in r["left"])
+    assert r["left"][-1] == "not saved: live_save saves the set"
+    assert not song.is_playing and not song.record_mode and not song.tracks[1].solo and not song.back_to_arranger
+    assert "session" not in r["state"]
+
+
+def test_handback_on_a_clean_set_fixes_nothing(song):
+    assert run(live.handback, song)["fixed"] == []
+
+
+def test_handback_names_a_step_live_refuses_and_runs_the_rest(song):
+    song.tracks[1].solo, song.is_playing = True, True
+    song.stop_playing = lambda: (_ for _ in ()).throw(RuntimeError("busy"))
+    r = run(live.handback, song)
+    assert r["left"][0] == "stopped the transport: busy" and r["fixed"] == ["unsoloed 'SERUM BASS'"]
+
+
+def test_a_locator_list_lands_in_one_call_and_the_playhead_goes_back(song):
+    song.current_song_time = 40.0
+    r = run(live.locators, song, action="set", locators=[{"bar": 49, "name": "GROOVE"}, {"bar": 97, "name": "BREAK"},
+                                                         {"bar": 209, "name": "END"}])
+    assert r["renamed"] == [{"name": "GROOVE", "bar": 49.0}] and r["bars"] == [97.0, 209.0] and len(r["ids"]) == 2
+    got = run(live.locators, song)
+    assert {(x["name"], x["bar"]) for x in got["locators"]} >= {("GROOVE", 49.0), ("BREAK", 97.0), ("END", 209.0)}
+    assert [x["id"] for x in got["recent"][-2:]] == r["ids"] and song.current_song_time == 40.0
+
+
+def test_a_locator_list_is_checked_whole_and_refused_while_playing(song):
+    with pytest.raises(ValueError, match="nothing was changed: locator 2: give bar and name; locator 3: bar 97 is given"):
+        run(live.locators, song, action="set", locators=[{"bar": 97, "name": "A"}, {"bar": 98}, {"bar": 97, "name": "B"}])
+    song.is_playing = True
+    with pytest.raises(RuntimeError, match="stop playback first"):
+        run(live.locators, song, action="set", locators=[{"bar": 97, "name": "BREAK"}])
+    assert run(live.locators, song, action="set", locators=[{"bar": 17, "name": "INTRO 1"}])["renamed"] == [
+        {"name": "INTRO 1", "bar": 17.0}]  # a rename needs no playhead
+
+
+def test_a_locator_live_removed_by_mistake_is_restored_before_the_playhead_goes_back(song):
+    song.current_song_time = 8.0
+    real = song.set_or_delete_cue
+    calls = []
+
+    def near_miss():  # Live's toggle near an existing locator removes that one (measured 20.11.2026)
+        calls.append(song.current_song_time)
+        if len(calls) == 1:
+            song.cue_points.remove(next(c for c in song.cue_points if c.name == "INTRO"))
+        else:
+            real()
+    song.set_or_delete_cue = near_miss
+    run(live.locators, song, action="set", bar=18, name="X")
+    got = run(live.locators, song)
+    assert ("INTRO", 17.0) in {(x["name"], x["bar"]) for x in got["locators"]}
+    assert got["recent"][-1]["error"].startswith("Live removed a nearby locator") and song.current_song_time == 8.0
+
+
+# --- the MCP face of W1.8 ----------------------------------------------------------------------
+
+def tools_on(song, ctrl=None):
+    """The live_* tools talking to the fake Live through dispatch, one command at a time."""
+    import asyncio
+    from mcp.server.fastmcp import FastMCP
+    from handlers import dispatch
+    from MCP_Server.tools import live as tools
+
+    class Conn:
+        def __init__(self):
+            self.sent = []
+
+        def send_command(self, name, params=None, timeout=None):
+            self.sent.append(name)
+            return dispatch.execute(name, params or {}, song, ctrl or Ctrl())
+
+    conn, m = Conn(), FastMCP("t")
+    tools.register(m, lambda: conn)
+
+    def call(name, **args):
+        import json
+        res = asyncio.run(m.call_tool(name, args))
+        blocks = res[0] if isinstance(res, tuple) else res
+        return json.loads(blocks[0].text)
+    return call, conn
+
+
+def test_live_locators_waits_for_the_whole_list(song, monkeypatch):
+    import time
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    call, conn = tools_on(song)
+    r = call("live_locators", action="set", locators=[{"bar": 97, "name": "BREAK"}, {"bar": 209, "name": "END"}])
+    assert {("BREAK", 97.0), ("END", 209.0)} <= {(x["name"], x["bar"]) for x in r["locators"]} and "recent" not in r
+    assert conn.sent[0] == "live_locators"
+
+
+def test_live_handback_is_one_command(song):
+    song.tracks[0].solo = True
+    call, conn = tools_on(song)
+    assert call("live_handback")["fixed"] == ["unsoloed 'BASS MID'"] and conn.sent == ["live_handback"]
+
+
+def test_overview_head_shows_the_song_scale(song):
+    assert "scale" not in run(live.overview, song)
+    song_settings(song).root_note, song.scale_name = 5, "Minor"
+    assert run(live.overview, song)["scale"] == "F Minor"

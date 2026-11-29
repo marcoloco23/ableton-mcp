@@ -422,6 +422,13 @@ class Song:
     def start_playing(self):
         self.is_playing = True
 
+    def stop_all_clips(self, quantized=1):
+        """Unquantized (0), every Session clip stops at once; quantized, Live stops them on the next launch."""
+        self.stopped_clips = getattr(self, "stopped_clips", []) + [quantized]
+        if not quantized:
+            for t in self.tracks:
+                t.playing_slot_index = t.fired_slot_index = -1
+
     def re_enable_automation(self):
         """Song-wide: every overridden parameter in the set follows its automation again."""
         for t in self.tracks + self.return_tracks:

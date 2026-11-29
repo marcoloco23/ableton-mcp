@@ -357,6 +357,7 @@ def overview(song, p, ctrl):
     head = {"warning": sound.warning(), "soloed": sound.soloed} if sound.soloed else {}
     found = [text for c, text in _issues(song, sound) if c != "solo"]  # the warning above says the solo
     head.update({"audit": found} if found else {})
+    head.update({"scale": _scale(song)} if _scale(song) else {})  # Live 12's song scale, next to the tempo
     return dict(head, **{
         "tempo": song.tempo,
         "signature": "%d/%d" % (song.signature_numerator, song.signature_denominator),
@@ -1071,10 +1072,51 @@ def tracks(song, p, ctrl):
     raise ValueError("action is create, duplicate, delete or rename, not '%s'" % action)
 
 
+# Song.clip_trigger_quantization as Live's Launch Quantization menu lists it (LOM: 0 None … 13 1/32)
+LAUNCH_Q = ["None", "8 Bars", "4 Bars", "2 Bars", "1 Bar", "1/2", "1/2T", "1/4", "1/4T", "1/8", "1/8T", "1/16",
+            "1/16T", "1/32"]
+NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+_FLATS = {"Db": "C#", "Eb": "D#", "Gb": "F#", "Ab": "G#", "Bb": "A#"}
+COUNT_IN = ["None", "1 Bar", "2 Bars", "4 Bars"]
+
+
+def _percent(value, what, most):
+    """'40 %', '40' or 40 -> 0.4, within 0..most %."""
+    n = params.display_number(str(value)) if isinstance(value, str) else float(value)
+    if n is None or not 0 <= n <= most:
+        raise ValueError("%s is 0-%d %%, not '%s'" % (what, most, value))
+    return n / 100.0
+
+
+def _pick(options, value, what):
+    return options.index(lom.find([_Named(x) for x in options], str(value), what).name)
+
+
+def _session_tracks(song):
+    """The tracks playing (or about to play) a Session clip, not the arrangement."""
+    return [t.name for t in song.tracks if getattr(t, "playing_slot_index", -1) >= 0
+            or getattr(t, "fired_slot_index", -1) >= 0]
+
+
+def _back_to_arrangement(song):
+    """Live's Back to Arrangement: stop every Session clip now, then let every track follow the arrangement
+    again. The one place for it (preview, bounce, arrange, grmeter and live_record each set back_to_arranger by
+    hand); the record refusal said "Press Back to Arrangement first" and no tool did (critique J)."""
+    song.stop_all_clips(0)
+    song.back_to_arranger = False
+
+
 def transport(song, p, ctrl):
-    """Check every argument, then change what is given (tempo, loop_bars, loop, metronome,
-    position_bar, record, play) and report the state."""
+    """Check every argument, then change what is given (tempo, loop_bars, loop, metronome, position_bar or
+    locator, record, launch_quantization, groove_amount, swing_amount, root, scale, punch_in, punch_out,
+    count_in, back_to_arrangement, play) and report the state. Settings this Live does not have are refused
+    by name before anything changes."""
     todo = []
+
+    def has(attr, what):
+        if not hasattr(song, attr):
+            raise ValueError("%s: this Live has no %s" % (what, attr))
+
     if p.get("tempo") is not None:
         tempo = float(p["tempo"])
         if not 20 <= tempo <= 999:
@@ -1083,30 +1125,150 @@ def transport(song, p, ctrl):
     if p.get("loop_bars"):
         a, b = lom.parse_bars(song, p["loop_bars"])
         todo.append(lambda: (setattr(song, "loop_start", a), setattr(song, "loop_length", b - a)))
-    for key in ("loop", "metronome"):
+    for key in ("loop", "metronome", "punch_in", "punch_out"):
         if p.get(key) is not None:
+            has(key, key)
             v = lom.to_bool(p[key], key)
             todo.append(lambda k=key, v=v: setattr(song, k, v))
+    if p.get("position_bar") is not None and p.get("locator"):
+        raise ValueError("give position_bar or locator, not both")
+    position = None
     if p.get("position_bar") is not None:
         if float(p["position_bar"]) < 1:
             raise ValueError("position_bar is 1 or later")
-        beat = lom.beat_of(song, p["position_bar"])
+        beat, position = lom.beat_of(song, p["position_bar"]), float(p["position_bar"])
         todo.append(lambda: setattr(song, "current_song_time", beat))
+    if p.get("locator"):
+        cue = lom.find(list(song.cue_points), p["locator"], "locator")
+        if song.is_playing:
+            raise RuntimeError("Live jumps to a locator at its launch quantization while playing; stop first, or give "
+                               "position_bar")
+        position = lom.bar_of(song, cue.time)
+        todo.append(cue.jump if hasattr(cue, "jump") else lambda: setattr(song, "current_song_time", cue.time))
+    if p.get("launch_quantization") is not None:
+        has("clip_trigger_quantization", "launch_quantization")
+        q = _pick(LAUNCH_Q, p["launch_quantization"], "launch quantization")
+        todo.append(lambda: setattr(song, "clip_trigger_quantization", q))
+    for key, most in (("groove_amount", 130), ("swing_amount", 100)):
+        if p.get(key) is not None:
+            has(key, key)
+            v = _percent(p[key], key.replace("_", " "), most)
+            todo.append(lambda k=key, v=v: setattr(song, k, v))
+    if p.get("root") is not None:
+        has("root_note", "root")
+        r = str(p["root"]).strip()
+        root = _pick(NOTES, _FLATS.get(r[:1].upper() + r[1:], r), "root note")
+        todo.append(lambda: setattr(song, "root_note", root))
+    if p.get("scale") is not None:
+        has("scale_name", "scale")
+        names = list(getattr(song, "scale_names", None) or [])
+        scale = lom.find([_Named(x) for x in names], str(p["scale"]), "scale").name if names else str(p["scale"])
+        todo.append(lambda: setattr(song, "scale_name", scale))
+    if p.get("count_in") is not None:
+        has("count_in_duration", "count_in")
+        c = _pick(COUNT_IN, p["count_in"], "count-in")
+        todo.append(lambda: setattr(song, "count_in_duration", c))
     if p.get("record") is not None:
         rec = lom.to_bool(p["record"], "record")
         todo.append(lambda: setattr(song, "record_mode", rec))
+    if p.get("back_to_arrangement"):
+        todo.append(lambda: _back_to_arrangement(song))
     if p.get("play") is not None:
         play = lom.to_bool(p["play"], "play")
         todo.append(lambda: (song.start_playing if play else song.stop_playing)())
     for step in todo:
         step()
     # Live moves the playhead on its next tick, so a position just set is reported as set
-    position = float(p["position_bar"]) if p.get("position_bar") is not None else lom.bar_of(song, song.current_song_time)
-    return {"playing": bool(song.is_playing), "recording": bool(song.record_mode),
-            "position_bar": position,
-            "tempo": song.tempo, "signature": "%d/%d" % (song.signature_numerator, song.signature_denominator),
-            "loop": bool(song.loop), "loop_bars": lom.bars_text(song, song.loop_start, song.loop_start + song.loop_length),
-            "metronome": bool(song.metronome)}
+    return _transport_state(song, position)
+
+
+def _transport_state(song, position=None):
+    out = {"playing": bool(song.is_playing), "recording": bool(song.record_mode),
+           "position_bar": position if position is not None else lom.bar_of(song, song.current_song_time),
+           "tempo": song.tempo, "signature": "%d/%d" % (song.signature_numerator, song.signature_denominator),
+           "loop": bool(song.loop), "loop_bars": lom.bars_text(song, song.loop_start, song.loop_start + song.loop_length),
+           "metronome": bool(song.metronome)}
+    if hasattr(song, "clip_trigger_quantization"):
+        out["launch_quantization"] = LAUNCH_Q[int(song.clip_trigger_quantization)]
+    for key in ("groove_amount", "swing_amount"):
+        if hasattr(song, key):
+            out[key] = "%g %%" % round(getattr(song, key) * 100, 1)
+    if _scale(song):
+        out["scale"] = _scale(song)
+    for key in ("punch_in", "punch_out"):
+        if hasattr(song, key):
+            out[key] = bool(getattr(song, key))
+    if hasattr(song, "count_in_duration"):
+        out["count_in"] = COUNT_IN[int(song.count_in_duration)]
+    session = _session_tracks(song)
+    if session or getattr(song, "back_to_arranger", False):
+        out["session"] = ("Back to Arrangement is lit" + (": %s play%s Session clips" % (
+            _listed("'%s'" % n for n in session), "" if len(session) > 1 else "s") if session else ""))
+    return out
+
+
+def _scale(song):
+    """'F Minor', or None where Live has no scale (before Live 12)."""
+    if not (hasattr(song, "root_note") and hasattr(song, "scale_name")):
+        return None
+    return "%s %s" % (NOTES[int(song.root_note) % 12], song.scale_name)
+
+
+# --- handing Live back -----------------------------------------------------------------------
+#
+# What Marc finds when he takes Live back after a job: on 23.11.2026 a pass cut 19 tracks because a Session clip
+# still played; REC tracks stayed after a killed recording (21.11.2026); SERUM soloed all evening (20.11.2026).
+# One call puts all of it right, in an order where no step undoes another, and says what it could not.
+
+REC_TRACK = re.compile(r"^REC (.+)$")   # live_record's temporary track: "REC <the track it records>"
+
+
+def handback(song, p, ctrl):
+    """Hand Live back: stop the transport, Arrangement Record and the overdubs off, disarm, unsolo, delete the
+    recorder's REC tracks, Back to Arrangement. A REC track is ours only as "REC <a track in the set>" with no
+    arrangement clip; anything else of that name, CAND tracks and CANDIDATES scenes (an A/B Marc may still be
+    choosing from) are left and listed. Each step on its own: one failing never keeps the others from running.
+    Returns {fixed, left, state}; nothing to fix is fixed: []."""
+    fixed, left = [], []
+
+    def step(what, fn):
+        try:
+            fn()
+            fixed.append(what)
+        except Exception as e:
+            left.append("%s: %s" % (what, e))
+
+    if song.is_playing:
+        step("stopped the transport", song.stop_playing)
+    for attr, what in (("record_mode", "Arrangement Record"), ("arrangement_overdub", "MIDI Arrangement Overdub"),
+                       ("session_record", "Session Overdub")):
+        if getattr(song, attr, False):
+            step("%s off" % what, lambda a=attr: setattr(song, a, False))
+    for t in song.tracks:
+        if _on(t, "arm"):
+            step("disarmed '%s'" % t.name, lambda t=t: setattr(t, "arm", False))
+    for t in list(song.tracks) + list(song.return_tracks):
+        if _on(t, "solo"):
+            step("unsoloed '%s'" % t.name, lambda t=t: setattr(t, "solo", False))
+    names = set(t.name for t in song.tracks)
+    for t in reversed(list(song.tracks)):
+        m = REC_TRACK.match(t.name)
+        if m and m.group(1) in names and not _clips(t):
+            step("deleted '%s'" % t.name, lambda t=t: song.delete_track(list(song.tracks).index(t)))
+        elif TEMP_TRACK.search(t.name):
+            left.append("track '%s' (not made by the recorder, or holds arrangement clips): delete it by hand if it "
+                        "is done" % t.name)
+    temp_scenes = [sc.name for sc in song.scenes if TEMP_SCENE.match(sc.name.strip())]
+    if temp_scenes:
+        left.append("scenes %s: a candidates round, kept until Marc has chosen" % _listed("'%s'" % n for n in temp_scenes))
+    if _session_tracks(song) or getattr(song, "back_to_arranger", False):
+        step("Back to Arrangement", lambda: _back_to_arrangement(song))
+    still = _session_tracks(song)
+    if still:  # Live may stop a Session clip only on its next tick: read live_transport once more
+        left.append("still playing Session (Live may stop them on its next tick; check live_transport): %s"
+                    % _listed("'%s'" % n for n in still))
+    left.append("not saved: live_save saves the set")
+    return {"fixed": fixed, "left": left, "state": _transport_state(song)}
 
 
 def _locators(song):
@@ -1116,16 +1278,21 @@ def _locators(song):
 # Live adds or removes a locator at the playhead, and a playhead move lands on the next tick. So the
 # adds and removes of a batch (or of calls close together) run one at a time, in order: move, then on
 # the next tick toggle and name, then the next one. Run together, they all toggled at the last playhead.
+# Each entry: (beat, action, name, id). The playhead is Marc's: where it stood when the queue started is put
+# back once the queue is empty (critique J, 29.11.2026: _next_locator moved it and never put it back).
 _LOCATOR_QUEUE = []
+_LOCATOR_HOME = []
+_LOCATOR_IDS = [0]
 
 
 def _next_locator(song, ctrl):
     """Live adds or removes a locator at the playhead, but measured on 20.11.2026 it doesn't always put a new
     one where the playhead is: asked for bar 12 it made bar 13, asked for beat 92 it made 92.6, and a toggle
     near an existing locator removes that one instead. So each add or remove is checked against the cue list
-    before and after: a new cue is named wherever Live put it, a locator removed by mistake is put back, and
-    the result (target and where it landed) is kept in _LOCATOR_DONE for the tool to report."""
-    beat, action, name = _LOCATOR_QUEUE[0]
+    before and after: a new cue is named wherever Live put it, a locator removed by mistake is put back (before
+    the next one in the queue), and the result (target and where it landed) is kept in _LOCATOR_DONE for the
+    tool to report. When the queue is empty, the playhead goes back where it was."""
+    beat, action, name, job = _LOCATOR_QUEUE[0]
     log = getattr(ctrl, "log_message", lambda m: None)
     before = {}
 
@@ -1133,11 +1300,17 @@ def _next_locator(song, ctrl):
         return {round(c.time, 4): c for c in song.cue_points}
 
     def done(result):
+        result["id"] = job
         _LOCATOR_DONE.append(result)
-        del _LOCATOR_DONE[:-20]
+        del _LOCATOR_DONE[:-40]
         _LOCATOR_QUEUE.pop(0)
         if _LOCATOR_QUEUE:
             _next_locator(song, ctrl)
+        elif _LOCATOR_HOME:
+            try:
+                song.current_song_time = _LOCATOR_HOME.pop()
+            except Exception as e:
+                log("locator: putting the playhead back failed: %s" % e)
 
     def check():
         try:
@@ -1156,11 +1329,20 @@ def _next_locator(song, ctrl):
                     song.current_song_time = back
 
                     def restore():
-                        song.set_or_delete_cue()
-                        ctrl.schedule_message(2, lambda: _rename_at(back, lost_name))
+                        try:
+                            song.set_or_delete_cue()
+                        except Exception as e:
+                            log("locator restore error: %s" % e)
+
+                        def named():
+                            _rename_at(back, lost_name)
+                            done({"action": "set", "name": name, "asked_beat": beat, "landed_beat": None,
+                                  "error": "Live removed a nearby locator instead of adding one (restored)"})
+                        ctrl.schedule_message(2, named)
                     ctrl.schedule_message(2, restore)
+                    return
                 done({"action": "set", "name": name, "asked_beat": beat, "landed_beat": None,
-                      "error": "Live removed a nearby locator instead of adding one (restored)" if removed else "Live added nothing"})
+                      "error": "Live added nothing"})
             else:
                 done({"action": "delete", "asked_beat": beat, "removed_beat": removed[0] if removed else None,
                       "error": None if removed else "Live removed nothing"})
@@ -1190,19 +1372,39 @@ def _next_locator(song, ctrl):
 _LOCATOR_DONE = []
 
 
+def _queue_locator(song, ctrl, beat, action, name):
+    """Queue one add or remove; the first in an empty queue remembers the playhead and starts it."""
+    _LOCATOR_IDS[0] += 1
+    _LOCATOR_QUEUE.append((beat, action, name, _LOCATOR_IDS[0]))
+    if len(_LOCATOR_QUEUE) == 1:
+        del _LOCATOR_HOME[:]
+        _LOCATOR_HOME.append(song.current_song_time)
+        _next_locator(song, ctrl)
+    return _LOCATOR_IDS[0]
+
+
 def locators(song, p, ctrl):
     """list | set | delete. set names the locator at `bar`, or renames `locator`; a new one is
-    added on the next tick (Live adds locators at the playhead), so the reply says pending."""
+    added on the next tick (Live adds locators at the playhead), so the reply says pending, with the id that
+    list's "recent" reports it under. set with locators=[{bar, name}, ...] names or adds a whole list in one
+    call: every entry is checked before any changes. Adding or deleting is refused while Live plays; the
+    playhead is put back once the queue is done."""
     action = p.get("action", "list")
     if action == "list":
         out = {"locators": _locators(song)}
         if _LOCATOR_DONE:
             out["recent"] = [dict(r, asked_bar=lom.bar_of(song, r["asked_beat"]),
                                   landed_bar=lom.bar_of(song, r["landed_beat"]) if r.get("landed_beat") is not None else None)
-                             for r in _LOCATOR_DONE[-10:]]
+                             for r in _LOCATOR_DONE[-20:]]
+        if _LOCATOR_QUEUE:
+            out["queued"] = len(_LOCATOR_QUEUE)
         return out
     if action not in ("set", "delete"):
         raise ValueError("action is list, set or delete, not '%s'" % action)
+    if p.get("locators") is not None:
+        if action != "set":
+            raise ValueError("locators=[...] goes with set")
+        return _set_locators(song, p["locators"], ctrl)
     if action == "set" and not p.get("name"):
         raise ValueError("set needs name")
     cues = list(song.cue_points)
@@ -1221,10 +1423,46 @@ def locators(song, p, ctrl):
     if song.is_playing:
         raise RuntimeError("Live adds and removes locators at the playhead: stop playback first")
     beat = cue.time if cue is not None else lom.beat_of(song, p["bar"])
-    _LOCATOR_QUEUE.append((beat, action, p.get("name")))
-    if len(_LOCATOR_QUEUE) == 1:
-        _next_locator(song, ctrl)
-    return {"pending": action, "bar": lom.bar_of(song, beat)}
+    job = _queue_locator(song, ctrl, beat, action, p.get("name"))
+    return {"pending": action, "bar": lom.bar_of(song, beat), "ids": [job]}
+
+
+def _set_locators(song, rows, ctrl):
+    """A whole list of {bar, name}: names an existing locator at its bar at once, queues the rest."""
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("locators is a list of {\"bar\": 97, \"name\": \"BREAK\"}")
+    plan, errors, bars = [], [], set()
+    cues = list(song.cue_points)
+    for k, r in enumerate(rows):
+        if not isinstance(r, dict) or r.get("bar") is None or not r.get("name"):
+            errors.append("locator %d: give bar and name" % (k + 1))
+            continue
+        if float(r["bar"]) < 1 or float(r["bar"]) in bars:
+            errors.append("locator %d: bar %g is %s" % (k + 1, float(r["bar"]), "before bar 1" if float(r["bar"]) < 1
+                                                         else "given twice"))
+            continue
+        bars.add(float(r["bar"]))
+        beat = lom.beat_of(song, r["bar"])
+        plan.append((beat, r["name"], next((c for c in cues if abs(c.time - beat) < 1e-6), None)))
+    if errors:
+        raise ValueError("nothing was changed: " + "; ".join(errors))
+    if song.is_playing and any(c is None for _, _, c in plan):
+        raise RuntimeError("Live adds locators at the playhead: stop playback first (nothing was changed)")
+    renamed, ids, pending = [], [], []
+    for beat, name, cue in plan:
+        if cue is not None:
+            cue.name = name
+            renamed.append({"name": name, "bar": lom.bar_of(song, beat)})
+    for beat, name, cue in plan:
+        if cue is None:
+            ids.append(_queue_locator(song, ctrl, beat, "set", name))
+            pending.append(lom.bar_of(song, beat))
+    out = {"renamed": renamed}
+    if ids:
+        out.update(pending="set", bars=pending, ids=ids)
+    else:
+        out["locators"] = _locators(song)
+    return out
 
 
 # --- loading -------------------------------------------------------------------------------

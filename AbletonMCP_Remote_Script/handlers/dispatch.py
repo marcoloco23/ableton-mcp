@@ -1223,6 +1223,10 @@ def _get_registry():
             "handler": live.locators,
             "modifying": True,
         },
+        "live_handback": {
+            "handler": live.handback,
+            "modifying": True,
+        },
         "live_load": {
             "handler": live.load,
             "modifying": True,

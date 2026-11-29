@@ -356,55 +356,92 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         """
         return out(call("live_tracks", action=action, track=track, name=name, kind=kind, in_group=in_group))
 
-    @mcp.tool(annotations=_write("Transport, tempo and loop", destructive=False, idempotent=True))
+    @mcp.tool(annotations=_write("Transport, tempo, loop and song settings", destructive=False, idempotent=True))
     def live_transport(ctx: Context, play: bool | None = None, position_bar: float | None = None,
-                       loop_bars: str | None = None, loop: bool | None = None, tempo: float | None = None,
-                       metronome: bool | None = None, record: bool | None = None) -> str:
-        """Set any of tempo, loop brace (bars, inclusive), loop on/off, metronome, playhead (bar), arrangement
-        record on/off and play/stop, then report the transport: playing, recording, position bar, tempo,
-        signature, loop, metronome. All arguments are checked before any is applied. Called with nothing,
-        it only reports.
+                       locator: str | None = None, loop_bars: str | None = None, loop: bool | None = None,
+                       tempo: float | None = None, metronome: bool | None = None, record: bool | None = None,
+                       back_to_arrangement: bool | None = None, launch_quantization: str | None = None,
+                       groove_amount: str | float | None = None, swing_amount: str | float | None = None,
+                       root: str | None = None, scale: str | None = None, punch_in: bool | None = None,
+                       punch_out: bool | None = None, count_in: str | None = None) -> str:
+        """Set any of tempo, loop brace (bars, inclusive), loop on/off, metronome, playhead (position_bar, or
+        locator: jump to a locator by name, while stopped), arrangement record on/off, Back to Arrangement (stops
+        every Session clip, then all tracks follow the arrangement), launch quantization ("1 Bar", "1/16", "None"),
+        the groove pool's global amount and the record swing ("40 %"), the song's root ("F", "Bb") and scale
+        ("Minor"), punch in/out, count-in ("None", "1 Bar", "2 Bars", "4 Bars") and play/stop. Then reports the
+        transport: playing, recording, position bar, tempo, signature, loop, metronome, launch quantization, groove,
+        swing, scale, punch, count-in, and "session" when tracks play Session clips. All arguments are checked
+        before any is applied. Called with nothing, it only reports.
 
         Examples:
           live_transport()                                        -> is it playing, where, what tempo
           live_transport(loop_bars="17-208", loop=True, position_bar=17, play=True)
           live_transport(play=False, record=False)               -> stop, and Arrangement Record off
+          live_transport(back_to_arrangement=True)               -> before any recording or automate pass
+          live_transport(locator="DROP 2", launch_quantization="1 Bar", root="F", scale="Minor")
         """
-        return out(call("live_transport", play=play, position_bar=position_bar, loop_bars=loop_bars, loop=loop,
-                        tempo=tempo, metronome=metronome, record=record))
+        return out(call("live_transport", play=play, position_bar=position_bar, locator=locator, loop_bars=loop_bars,
+                        loop=loop, tempo=tempo, metronome=metronome, record=record,
+                        back_to_arrangement=back_to_arrangement, launch_quantization=launch_quantization,
+                        groove_amount=groove_amount, swing_amount=swing_amount, root=root, scale=scale,
+                        punch_in=punch_in, punch_out=punch_out, count_in=count_in))
+
+    @mcp.tool(annotations=_write("Hand Live back to Marc", destructive=True, idempotent=True))
+    def live_handback(ctx: Context) -> str:
+        """Hand Live back after a job, in one call: stop the transport, Arrangement Record and the overdubs off,
+        disarm every track, unsolo, delete the recorder's leftover REC tracks ("REC <a track>" with no arrangement
+        clip), and Back to Arrangement. CAND tracks, CANDIDATES scenes and any other REC-named track are left and
+        listed (Marc may still be choosing). Returns fixed (what it changed), left (what it did not, and why;
+        saving is live_save) and the transport state.
+
+        Example:
+          live_handback()   -> {"fixed": ["stopped the transport", "unsoloed 'SERUM'", "Back to Arrangement"], "left": [...]}
+        """
+        return out(call("live_handback"))
 
     @mcp.tool(annotations=_write("Arrangement locators", destructive=True, idempotent=True))
     def live_locators(ctx: Context, action: Literal["list", "set", "delete"] = "list", bar: float | None = None,
-                      name: str | None = None, locator: str | None = None) -> str:
+                      name: str | None = None, locator: str | None = None,
+                      locators: list[dict[str, Any]] | None = None) -> str:
         """List, add, rename or delete the arrangement locators (the section markers live_overview reads).
 
         set with bar and name names the locator at that bar, adding one if there is none; set with
-        locator (its current name) and name renames it. delete takes bar or locator. Live adds and removes
-        locators at the playhead, so adding or deleting needs playback stopped. Returns all locators.
+        locator (its current name) and name renames it; set with locators=[{"bar": 97, "name": "BREAK"}, ...]
+        does a whole list in one call (all checked first). delete takes bar or locator. Live adds and removes
+        locators at the playhead, so adding or deleting needs playback stopped; the playhead goes back where it
+        was afterwards. Waits until Live has placed every one. Returns all locators.
 
         Examples:
           live_locators()
           live_locators("set", bar=97, name="BREAK")
           live_locators("set", locator="BREAK", name="BREAK 1")
+          live_locators("set", locators=[{"bar": 1, "name": "START"}, {"bar": 97, "name": "BREAK"}, {"bar": 209, "name": "END"}])
         """
-        result = call("live_locators", action=action, bar=bar, name=name, locator=locator)
+        result = call("live_locators", action=action, bar=bar, name=name, locator=locator, locators=locators)
         if "pending" not in result:
             return out(result)
-        for _ in range(15):  # Live needs about 4 ticks (move, settle, toggle, check); poll up to 3 s
+        ids = result.get("ids") or []
+        wanted = len(ids) or 1
+        for _ in range(15 + 5 * wanted):  # Live needs about 4 ticks a locator (move, settle, toggle, check)
             time.sleep(0.2)
             listed = call("live_locators", action="list")
-            mine = [r for r in listed.get("recent", []) if abs(r["asked_bar"] - result["bar"]) < 1e-6]
-            if mine:
+            recent = listed.get("recent", [])
+            mine = ([r for r in recent if r.get("id") in ids] if ids else
+                    [r for r in recent if abs(r["asked_bar"] - result["bar"]) < 1e-6])
+            if len(mine) >= wanted and not listed.get("queued"):
                 break
         else:
-            raise ToolError(f"Live did not finish the locator at bar {result['bar']:g} within 3 s; "
+            raise ToolError(f"Live did not finish the locators within {(15 + 5 * wanted) * 0.2:g} s; "
                             f"locators now: {listed['locators']}")
-        r = mine[-1]
-        if r.get("error"):
-            raise ToolError(f"locator at bar {result['bar']:g}: {r['error']}; locators now: {listed['locators']}")
-        if action == "set" and abs(r["landed_bar"] - r["asked_bar"]) > 1e-3:
-            listed["warning"] = (f"Live placed '{name}' at bar {r['landed_bar']:g}, not {r['asked_bar']:g} "
-                                 "(Live snaps new locators; the locator is named where it landed)")
+        errors = [f"bar {r['asked_bar']:g}: {r['error']}" for r in mine if r.get("error")]
+        if errors:
+            raise ToolError(f"locators: {'; '.join(errors)}; locators now: {listed['locators']}")
+        moved = [f"'{r['name']}' at bar {r['landed_bar']:g}, not {r['asked_bar']:g}" for r in mine
+                 if r.get("action") == "set" and abs(r["landed_bar"] - r["asked_bar"]) > 1e-3]
+        if moved:
+            listed["warning"] = (f"Live placed {', '.join(moved)} (Live snaps new locators; each is named where "
+                                 "it landed)")
+        listed.pop("recent", None)
         return out(listed)
 
     @mcp.tool(annotations=_read("Search Live's browser"))
