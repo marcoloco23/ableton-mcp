@@ -1,0 +1,1382 @@
+{
+ "_about": "Parameter names of Live 12's stock devices, by device class. 'banks': Live 12.x's own control-surface bank map (MIDI Remote Scripts/ableton/v3/control_surface/default_bank_definitions.pyc, read 29.11.2026), so every name there is one Live's API uses; it lists the main controls, not all of them. 'read': parameters read from Marc's open set through this MCP (live_track, 2026-11), with raw range, whether Live calls it quantized, its menu items, and a value Live showed. 'names': further parameter names from Live 12's own remote-script name table (MIDI Remote Scripts/_Generic/device_parameters.pyc), names only, no ranges. A parameter in none of the three is UNCONFIRMED.",
+ "Amp": {
+  "banks": {
+   "Global": ["Amp Type", "Bass", "Middle", "Treble", "Presence", "Input Gain", "Volume", "Dry/Wet"],
+   "Dual/Mono": ["Dual Mono"]
+  }
+ },
+ "AutoFilter": {
+  "banks": {
+   "Main": ["Filter Type", "Frequency", "Resonance", "Filter Circuit - LP/HP", "Morph", "LFO Amount", "LFO Sync", "LFO Frequency"],
+   "Envelope": ["Filter Type", "Frequency", "Resonance", "Morph", "Slope", "Env. Attack", "Env. Release", "Env. Modulation"],
+   "LFO": ["LFO Amount", "LFO Waveform", "LFO Sync", "LFO Frequency", "LFO Offset", "LFO Phase", "LFO Quantize On", "LFO Quantize Rate"],
+   "Sidechain": ["S/C On", "S/C Mix", "S/C Gain"]
+  },
+  "names": ["Drive", "Filter Circuit - BP/NO/Morph", "Filter Type (Legacy)", "LFO Spin", "LFO Stereo Mode", "LFO Sync Rate", "Resonance (Legacy)"]
+ },
+ "AutoFilter2": {
+  "banks": {
+   "Main": ["Filter Type", "Control", "Formant", "Filter Morph", "Circuit", "Drive", "Output", "Dry/Wet"],
+   "LFO": ["LFO Wave", "LFO Amount", "LFO Mode", "LFO Freq", "LFO Stereo Mode", "LFO Phase", "LFO Offset", "LFO Morph"],
+   "Envelope": ["Env Amount", "Env Hold On", "Env Attack", "Env Release", "S/C EQ On", "S/C EQ Type", "S/C EQ Freq", "S/C EQ Q"],
+   "Quantization": ["LFO Q Mode", "LFO Steps", "Env S&H On", "Env S&H"]
+  },
+  "read": {
+   "Frequency": {"shown": ["10.0 kHz", "20.0 kHz", "632 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Resonance": {"shown": ["0.0 %", "15 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Filter Morph": {"shown": ["0.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Filter Type": {"shown": ["DJ", "Low-pass"], "min": 0.0, "max": 9.0, "quantized": true, "items": ["Low-pass", "High-pass", "Band-pass", "Notch", "Morph", "DJ", "Comb", "Resampling", "Notch+LP", "Vowel"]},
+   "Filter Slope": {"shown": ["24dB"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["12dB", "24dB"]},
+   "Morph Slope": {"shown": ["24dB"], "min": 0.0, "max": 3.0, "quantized": true, "items": ["6dB", "12dB", "24dB", "48dB"]},
+   "Circuit": {"shown": ["SVF"], "min": 0.0, "max": 3.0, "quantized": true, "items": ["SVF", "DFM", "MS2", "PRD"]},
+   "Drive": {"shown": ["0.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Control": {"shown": ["0.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Pitch": {"shown": ["0 st"], "min": -36.0, "max": 36.0, "quantized": false},
+   "Formant": {"shown": ["0.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "LFO Amount": {"shown": ["0.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "LFO Wave": {"shown": ["Sine"], "min": 0.0, "max": 7.0, "quantized": true, "items": ["Sine", "Triangle", "Saw", "Square", "Ramp Up", "Ramp Down", "Wander", "S & H"]},
+   "LFO Mode": {"shown": ["Rate"], "min": 0.0, "max": 5.0, "quantized": true, "items": ["Rate", "Time", "Synced", "Triplet", "Dotted", "Sixteenth"]},
+   "LFO Freq": {"shown": ["1.00 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "LFO Time": {"shown": ["1.00 s"], "min": 0.0, "max": 1.0, "quantized": false},
+   "LFO Synced": {"shown": ["2"], "min": 0.0, "max": 21.0, "quantized": false},
+   "LFO 16th": {"shown": ["16  / 16"], "min": 1.0, "max": 64.0, "quantized": false},
+   "LFO Phase": {"shown": ["4.0°"], "min": 0.0, "max": 1.0, "quantized": false},
+   "LFO Offset": {"shown": ["0.0°"], "min": 0.0, "max": 1.0, "quantized": false},
+   "LFO Stereo Mode": {"shown": ["Phase"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Phase", "Spin"]},
+   "LFO Spin": {"shown": ["0.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "LFO Morph": {"shown": ["0.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "LFO Smooth": {"shown": ["0.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "LFO Q Mode": {"shown": ["None"], "min": 0.0, "max": 2.0, "quantized": true, "items": ["None", "Steps", "S&H"]},
+   "LFO Steps": {"shown": ["8 "], "min": 2.0, "max": 64.0, "quantized": false},
+   "LFO S&H": {"shown": ["1 / 16"], "min": -6.0, "max": 0.0, "quantized": false},
+   "Env Amount": {"shown": ["-100 %", "0.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Env Attack": {"shown": ["1.00 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Env Hold On": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Env Release": {"shown": ["250 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Env S&H On": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Env S&H": {"shown": ["1 / 16"], "min": -6.0, "max": 0.0, "quantized": false},
+   "Output": {"shown": ["0.0 dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Soft Clip On": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Dry/Wet": {"shown": ["0.0 %", "100 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "S/C EQ On": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "S/C EQ Type": {"shown": ["High pass"], "min": 0.0, "max": 5.0, "quantized": true, "items": ["Low Shelf", "Bell", "High Shelf", "Low pass", "Band pass", "High pass"]},
+   "S/C EQ Freq": {"shown": ["200 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "S/C EQ Q": {"shown": ["0.71 "], "min": 0.0, "max": 1.0, "quantized": false},
+   "S/C EQ Gain": {"shown": ["0.0 dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "S/C On": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "S/C Gain": {"shown": ["0.00 dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "S/C Mix": {"shown": ["100 %"], "min": 0.0, "max": 1.0, "quantized": false}
+  },
+  "names": ["Type"]
+ },
+ "AutoPan": {
+  "banks": {
+   "Main": ["Amount", "Shape", "Invert", "Waveform", "LFO Type", "Sync Rate", "Stereo Mode", "Width (Random)"]
+  },
+  "names": ["Frequency", "Offset", "Phase", "Spin"]
+ },
+ "AutoPan2": {
+  "banks": {
+   "Main": ["LFO Amount", "LFO Freq", "LFO Mode", "LFO Wave", "LFO Morph", "Harmonic", "LFO Attack", "Dyn LFO Mod"]
+  },
+  "read": {
+   "Mode": {"shown": ["Panning"]},
+   "LFO Amount": {"shown": ["50 %"]},
+   "LFO Wave": {"shown": ["Sine"]},
+   "LFO Invert": {"shown": ["Off"]},
+   "LFO Mode": {"shown": ["Rate"]},
+   "LFO Freq": {"shown": ["1.00 Hz"]},
+   "LFO Time": {"shown": ["1.00 s"]},
+   "LFO Synced": {"shown": ["1"]},
+   "LFO 16th": {"shown": ["16  / 16"]},
+   "LFO Phase": {"shown": ["180°"]},
+   "LFO Offset": {"shown": ["0.0°"]},
+   "LFO Stereo Mode": {"shown": ["Phase"]},
+   "LFO Spin": {"shown": ["0.0 %"]},
+   "LFO Morph": {"shown": ["0.0 %"]},
+   "Tremolo Morph": {"shown": ["0.0 %"]},
+   "LFO Attack": {"shown": ["0.00 ms"]},
+   "Dyn LFO Mod": {"shown": ["0.0 %"]},
+   "Harmonic": {"shown": ["Off"]},
+   "Vintage": {"shown": ["Off"]}
+  }
+ },
+ "BeatRepeat": {
+  "banks": {
+   "Main": ["Grid", "Interval", "Offset", "Gate", "Pitch", "Pitch Decay", "Variation", "Chance"],
+   "Filt/Mix": ["Filter On", "Filter Freq", "Filter Width", "Mix Type", "Volume", "Decay", "Chance"],
+   "Repeat Rate": ["Repeat", "Interval", "Offset", "Gate", "Grid", "Block Triplets", "Variation", "Variation Type"]
+  }
+ },
+ "Cabinet": {
+  "banks": {
+   "Main": ["Cabinet Type", "Microphone Type", "Microphone Position", "Dual Mono", "Dry/Wet"]
+  }
+ },
+ "ChannelEq": {
+  "banks": {
+   "Main": ["Highpass On", "Low Gain", "Mid Gain", "Mid Freq", "High Gain", "Output"]
+  }
+ },
+ "Chorus": {
+  "banks": {
+   "Chorus": ["LFO Amount", "LFO Rate", "Delay 1 Time", "Delay 1 HiPass", "Delay 2 Mode", "Delay 2 Time", "Feedback", "Dry/Wet"],
+   "Other": ["LFO Extend On", "Polarity", "Link On"]
+  }
+ },
+ "Chorus2": {
+  "banks": {
+   "Main": ["Mode", "Rate", "Amount", "Feedback", "Offset", "Output", "Warmth", "Dry/Wet"]
+  },
+  "read": {
+   "Mode": {"shown": ["Chorus"]},
+   "Shape": {"shown": ["0.0 %"]},
+   "Rate": {"shown": ["0.90 Hz"]},
+   "Amount": {"shown": ["50 %"]},
+   "Feedback": {"shown": ["0.0 %"]},
+   "FB Invert": {"shown": ["Off"]},
+   "Offset": {"shown": ["0.0°"]},
+   "Delay Time": {"shown": ["20 ms"]},
+   "Delay Taps": {"shown": ["2"]},
+   "HP On": {"shown": ["Off"]},
+   "HP Freq": {"shown": ["50.0 Hz"]},
+   "Width": {"shown": ["100 %"]},
+   "Warmth": {"shown": ["0.0 %"]},
+   "Output": {"shown": ["0.0 dB"]},
+   "Dry/Wet": {"shown": ["50 %"]}
+  }
+ },
+ "Collision": {
+  "banks": {
+   "Main": ["Res 1 Brightness", "Res 1 Type", "Mallet Stiffness", "Mallet Noise Amount", "Res 1 Opening", "Res 1 Decay", "Res 1 Tune", "Volume"],
+   "Mallet": ["Mallet On/Off", "Mallet Volume", "Mallet Noise Amount", "Mallet Stiffness", "Mallet Noise Color"],
+   "Noise": ["Noise Volume", "Noise Filter Type", "Noise Filter Freq", "Noise Filter Q", "Noise Attack", "Noise Decay", "Noise Sustain", "Noise Release"],
+   "Resonator 1, Set A": ["Res 1 Decay", "Res 1 Radius", "Res 1 Type", "Res 1 Quality", "Res 1 Tune", "Res 1 Fine Tune", "Res 1 Pitch Env.", "Res 1 Pitch Env. Time"],
+   "Resonator 1, Set B": ["Res 1 Listening L", "Res 1 Listening R", "Res 1 Hit", "Res 1 Brightness", "Res 1 Decay", "Res 1 Radius", "Res 1 Opening", "Res 1 Ratio"],
+   "Resonator 2, Set A": ["Res 2 Decay", "Res 2 Radius", "Res 2 Type", "Res 2 Quality", "Res 2 Tune", "Res 2 Fine Tune", "Res 2 Pitch Env.", "Res 2 Pitch Env. Time"],
+   "Resonator 2, Set B": ["Res 2 Listening L", "Res 2 Listening R", "Res 2 Hit", "Res 2 Brightness", "Res 2 Decay", "Res 2 Radius", "Res 2 Opening", "Res 2 Ratio"]
+  },
+  "names": ["LFO 1 Amount", "LFO 1 Destination A", "LFO 1 Destination A Amount", "LFO 1 Freq", "LFO 1 Offset", "LFO 1 On", "LFO 1 Sync", "LFO 1 Sync Rate", "LFO 1 Wave", "LFO 2 Amount", "LFO 2 Destination A", "LFO 2 Destination A Amount", "LFO 2 Freq", "LFO 2 Offset", "LFO 2 On", "LFO 2 Sync", "LFO 2 Sync Rate", "LFO 2 Wave", "Mallet Noise Amount < Key", "Mallet Noise Amount < Vel", "Mallet Stiffness < Key", "Mallet Stiffness < Vel", "Mallet Volume < Key", "Mallet Volume < Vel", "Noise Freq < Env", "Noise Freq < Key", "Noise Freq < Vel", "Noise On/Off", "Noise Volume < Key", "Noise Volume < Vel", "Panorama", "Res 1 Bleed", "Res 1 Inharmonics", "Res 1 Material", "Res 1 On/Off", "Res 1 Volume", "Res 2 Bleed", "Res 2 Inharmonics", "Res 2 Material", "Res 2 On/Off", "Res 2 Panorama", "Res 2 Volume", "Structure"]
+ },
+ "Compressor2": {
+  "banks": {
+   "Main": ["Threshold", "Expansion Ratio", "Model", "Knee", "Attack", "Release", "Dry/Wet", "Output"],
+   "Sidechain": ["S/C On", "S/C Gain", "S/C Mix", "S/C Listen", "S/C EQ On", "S/C EQ Type", "S/C EQ Freq", "S/C EQ Gain"],
+   "Global": ["Auto Release On/Off", "Env Mode", "Makeup", "LookAhead", "Dry/Wet", "Output"]
+  },
+  "read": {
+   "Threshold": {"shown": ["-6.00 dB"]},
+   "Ratio": {"shown": ["1.43 : 1"]},
+   "Expansion Ratio": {"shown": ["1 : 1.15"]},
+   "Attack": {"shown": ["0.10 ms"]},
+   "Release": {"shown": ["127 ms"]},
+   "Auto Release On/Off": {"shown": ["Off"]},
+   "Output": {"shown": ["0.00 dB"]},
+   "Makeup": {"shown": ["Off"]},
+   "Dry/Wet": {"shown": ["100 %"]},
+   "Model": {"shown": ["RMS"]},
+   "Env Mode": {"shown": ["Log"]},
+   "Knee": {"shown": ["6.0 dB"]},
+   "LookAhead": {"shown": ["0 ms"]},
+   "S/C Listen": {"shown": ["Off"]},
+   "S/C EQ On": {"shown": ["Off"]},
+   "S/C EQ Type": {"shown": ["High pass"]},
+   "S/C EQ Freq": {"shown": ["80.0 Hz"]},
+   "S/C EQ Q": {"shown": ["0.71"]},
+   "S/C EQ Gain": {"shown": ["0.00 dB"]},
+   "S/C On": {"shown": ["On"]},
+   "S/C Gain": {"shown": ["0.00 dB"]},
+   "S/C Mix": {"shown": ["100 %"]}
+  }
+ },
+ "Corpus": {
+  "banks": {
+   "Main": ["Resonance Type", "Brightness", "Decay", "Radius", "Opening", "Ratio", "Transpose", "Dry Wet"],
+   "Body": ["Resonance Type", "Ratio", "Decay", "Radius", "Opening", "Listening L", "Listening R", "Hit"],
+   "LFO": ["LFO On", "LFO Wave", "LFO Amount", "LFO Sync", "LFO Freq", "LFO Stereo Mode", "Phase"],
+   "Tune & Sidechain": ["MIDI Frequency", "MIDI Mode", "Transpose", "Fine", "Spread", "Brightness", "Note Off", "Off Decay"],
+   "Filter & Mix": ["Filter On/Off", "Mid Freq", "Width", "Resonator Quality", "Bleed", "Gain", "Dry Wet"]
+  },
+  "names": ["Inharmonics", "LFO Synced", "Material", "Offset", "Spin", "Tune"]
+ },
+ "Delay": {
+  "banks": {
+   "Main": ["L Sync Enum", "L 16th", "L Offset", "R Sync Enum", "R 16th", "R Offset", "Feedback", "Dry/Wet"],
+   "Time": ["Smoothing", "Link", "Ping Pong", "L Offset", "R Offset", "Freeze", "Feedback", "Dry/Wet"],
+   "Filter/Mod": ["Filter On", "Filter Freq", "Filter Width", "Mod LFO Freq", "LFO > Filter", "LFO > Delay", "Feedback", "Dry/Wet"]
+  },
+  "read": {
+   "Smoothing": {"shown": ["Repitch"]},
+   "Link": {"shown": ["On"]},
+   "Ping Pong": {"shown": ["On"]},
+   "L Sync": {"shown": ["On"]},
+   "R Sync": {"shown": ["On"]},
+   "L Time": {"shown": ["1.52 ms", "375 ms"]},
+   "R Time": {"shown": ["1.07 ms", "375 ms"]},
+   "L 16th": {"shown": ["3"]},
+   "R 16th": {"shown": ["4"]},
+   "L Offset": {"shown": ["-33 %", "0.0 %"]},
+   "R Offset": {"shown": ["-33 %", "0.0 %"]},
+   "Feedback": {"shown": ["40 %", "8.2 %"]},
+   "Freeze": {"shown": ["Off"]},
+   "Filter On": {"shown": ["On"]},
+   "Filter Freq": {"shown": ["1.00 kHz", "1.34 kHz"]},
+   "Filter Width": {"shown": ["4.00 ", "4.25 "]},
+   "LFO Mode": {"shown": ["Rate"]},
+   "LFO Freq": {"shown": ["0.50 Hz", "3.50 Hz"]},
+   "LFO Time": {"shown": ["1.00 s"]},
+   "LFO Synced": {"shown": ["2"]},
+   "LFO 16th": {"shown": ["16  / 16"]},
+   "LFO Wave": {"shown": ["Triangle"]},
+   "LFO Morph": {"shown": ["0.0 %"]},
+   "LFO > Delay": {"shown": ["0.0 %"]},
+   "LFO > Filter": {"shown": ["0.0 %"]},
+   "Dry/Wet": {"shown": ["100 %", "17 %"]}
+  }
+ },
+ "Drift": {
+  "banks": {
+   "Main": ["Osc 1 Wave", "Osc 1 Shape", "Osc 1 Oct", "Osc 1 Gain", "Osc 2 Gain", "LP Freq", "LP Res", "Volume"],
+   "Oscillator": ["Osc 1 Wave", "Osc 1 Shape", "Osc 1 Oct", "Osc 1 Gain", "Osc 2 Wave", "Osc 2 Detune", "Osc 2 Oct", "Osc 2 Gain"],
+   "Filter": ["LP Type", "LP Freq", "LP Res", "HP Freq", "LP Mod Src 1", "LP Mod Amt 1", "LP Mod Src 2", "LP Mod Amt 2"],
+   "Envelopes": ["Env 1 Attack", "Env 1 Decay", "Env 1 Sustain", "Env 1 Release", "Env 2 Attack", "Env 2 Decay", "Env 2 Sustain", "Env 2 Release"],
+   "LFO": ["LFO Wave", "LFO Mode", "LFO Freq", "LFO Amount", "Cyc Env Tilt", "Cyc Env Hold", "Cyc Env Mode", "Cyc Env Rate"],
+   "Modulation": ["Osc 1 Shape Mod Amt", "Pitch Mod Amt 1", "Pitch Mod Amt 2", "LP Mod Amt 1", "LP Mod Amt 2", "LFO Mod Amt", "Vel > Vol"],
+   "Global": ["Voice Mode", "", "Voice Count", "Glide Time", "Drift", "Transpose", "Noise Gain", "Volume"]
+  },
+  "names": ["Cyc Env Ratio", "Cyc Env Synced", "Cyc Env Time", "Env 2 Cyc On", "Key > LPF", "LFO Mod Src", "LFO Ratio", "LFO Retrig On", "LFO Synced", "LFO Time", "Legato On", "Mod Dest 1", "Mod Dest 2", "Mod Dest 3", "Mod Matrix Amt 1", "Mod Matrix Amt 2", "Mod Matrix Amt 3", "Mod Source 1", "Mod Source 2", "Mod Source 3", "Noise On", "Osc 1 Flt On", "Osc 2 Flt On", "Osc 2 Shape", "Osc Retrig On", "Pitch Mod Src 1", "Pitch Mod Src 2", "Shape Mod Src", "Spread", "Strength", "Thickness"]
+ },
+ "DrumBuss": {
+  "banks": {
+   "Main": ["Drive", "Drive Type", "Crunch", "Boom Amt", "Trim", "Damping Freq", "Output", "Dry/Wet"],
+   "Drive": ["Drive", "Drive Type", "Transients", "Crunch", "Boom Freq", "Boom Amt", "Boom Decay", "Boom Audition"],
+   "Gain": ["Trim", "Output", "Dry/Wet", "Compressor On", "Damping Freq"]
+  },
+  "read": {
+   "Compressor On": {"shown": ["On"]},
+   "Drive": {"shown": ["20 %"]},
+   "Drive Type": {"shown": ["Soft"]},
+   "Crunch": {"shown": ["0.0 %"]},
+   "Damping Freq": {"shown": ["10.5 kHz", "16.0 kHz"]},
+   "Transients": {"shown": ["0.00"]},
+   "Boom Freq": {"shown": ["50.0 Hz"]},
+   "Boom Amt": {"shown": ["0.0 %"]},
+   "Boom Decay": {"shown": ["60 %"]},
+   "Boom Audition": {"shown": ["Off"]},
+   "Trim": {"shown": ["-6.00 dB"]},
+   "Output": {"shown": ["-5.30 dB"]},
+   "Dry/Wet": {"shown": ["100 %"]}
+  }
+ },
+ "DrumCell": {
+  "banks": {
+   "Main": ["Start", "Length", "Transpose", "Detune", "Vel > Vol", "Env Mode", "Pan", "Volume"],
+   "Filter + FXs": ["Filter On", "Filter Type", "Filter Freq", "Filter Res", "FX On", "FX Type", "Pitch Env Amt", "Pitch Env Decay"],
+   "Envelope + Mod": ["Env Mode", "Attack", "Hold", "Decay", "Vel > Vol", "Mod Dest", "Mod Amt", "Volume"]
+  },
+  "names": ["8-Bit Flt Decay", "8-Bit Rate", "FM Amt", "FM Freq", "Filter Gain", "Grain Size", "Loop Length", "Loop Offset", "Noise Amt", "Noise Color", "Punch Amt", "Punch Release", "RM Amt", "RM Freq", "Stretch Factor", "Sub Amt", "Sub Freq"]
+ },
+ "DrumGroupDevice": {
+  "banks": {
+   "Macros": ["Macro 1", "Macro 2", "Macro 3", "Macro 4", "Macro 5", "Macro 6", "Macro 7", "Macro 8"],
+   "Macros 2": ["Macro 9", "Macro 10", "Macro 11", "Macro 12", "Macro 13", "Macro 14", "Macro 15", "Macro 16"]
+  }
+ },
+ "Echo": {
+  "banks": {
+   "Main": ["L Time", "L Sync", "L Sync Mode", "HP Freq", "LP Freq", "Feedback", "Input Gain", "Dry Wet"],
+   "L/Mid": ["L Time", "L Sync", "L Sync Mode", "L Offset", "Link", "Feedback", "FB Invert", "Dry Wet"],
+   "R/Side": ["R Time", "R Sync", "R Sync Mode", "R Offset", "Link", "Feedback", "FB Invert", "Dry Wet"],
+   "Global": ["Repitch", "Channel Mode", "Stereo Width", "Clip Dry", "Input Gain", "Output", "Dry Wet"],
+   "Filter": ["Filter On", "HP Freq", "HP Res", "LP Freq", "LP Res", "Input Gain", "Output", "Dry Wet"],
+   "Modulation": ["LFO Wave", "LFO Sync", "LFO Synced", "LFO Phase", "Env Mix", "Dly < Mod", "Flt < Mod", "LFO Mod x4"],
+   "Reverb": ["Reverb Level", "Reverb Loc", "Reverb Decay"],
+   "Gate/Ducking": ["Gate On", "Gate Thr", "Gate Release", "Duck On", "Duck Thr", "Duck Release"],
+   "Noise/Wobble": ["Noise On", "Noise Amt", "Noise Mrph", "Wobble On", "Wobble Amt", "Wobble Mrph"]
+  },
+  "read": {
+   "L Sync": {"shown": ["On"]},
+   "L Time": {"shown": ["375 ms"]},
+   "L Synced": {"shown": ["1/8"]},
+   "L 16th": {"shown": ["3 "]},
+   "L Sync Mode": {"shown": ["Dotted"]},
+   "L Offset": {"shown": ["0.0 %"]},
+   "R Time": {"shown": ["375 ms"]},
+   "R Sync": {"shown": ["On"]},
+   "R Synced": {"shown": ["1/8"]},
+   "R 16th": {"shown": ["3 "]},
+   "R Sync Mode": {"shown": ["Dotted"]},
+   "R Offset": {"shown": ["0.0 %"]},
+   "Link": {"shown": ["On"]},
+   "Repitch": {"shown": ["On"]},
+   "Repitch Smoothing Time": {"shown": ["400 ms"]},
+   "Feedback": {"shown": ["50 %"]},
+   "FB Invert": {"shown": ["Off"]},
+   "Channel Mode": {"shown": ["Stereo"]},
+   "Input Gain": {"shown": ["0.0 dB"]},
+   "Output": {"shown": ["0.0 dB"]},
+   "Clip Dry": {"shown": ["Off"]},
+   "Gate On": {"shown": ["Off"]},
+   "Gate Thr": {"shown": ["0.0 dB"]},
+   "Gate Release": {"shown": ["50.0 ms"]},
+   "Duck On": {"shown": ["Off"]},
+   "Duck Thr": {"shown": ["0.0 dB"]},
+   "Duck Release": {"shown": ["100 ms"]},
+   "Filter On": {"shown": ["On"]},
+   "HP Freq": {"shown": ["50.0 Hz"]},
+   "HP Res": {"shown": ["0.00 "]},
+   "LP Freq": {"shown": ["5.00 kHz"]},
+   "LP Res": {"shown": ["0.00 "]},
+   "LFO Wave": {"shown": ["Sine"]},
+   "LFO Freq": {"shown": ["2.00 Hz"]},
+   "LFO Sync": {"shown": ["On"]},
+   "LFO Synced": {"shown": ["1/4"]},
+   "LFO Phase": {"shown": ["90°"]},
+   "Env Mix": {"shown": ["0.0 %"]},
+   "Dly < Mod": {"shown": ["0.0 %"]},
+   "Flt < Mod": {"shown": ["0.0 %"]},
+   "LFO Mod x4": {"shown": ["Off"]},
+   "Reverb Level": {"shown": ["0.0 %", "20 %"]},
+   "Reverb Decay": {"shown": ["50 %"]},
+   "Reverb Loc": {"shown": ["Post"]},
+   "Noise On": {"shown": ["Off"]},
+   "Noise Amt": {"shown": ["0.0 %"]},
+   "Noise Mrph": {"shown": ["0.0 %"]},
+   "Wobble On": {"shown": ["Off"]},
+   "Wobble Amt": {"shown": ["0.0 %"]},
+   "Wobble Mrph": {"shown": ["0.0 %"]},
+   "Stereo Width": {"shown": ["100 %"]},
+   "Dry Wet": {"shown": ["7.1 %", "70 %"]}
+  }
+ },
+ "Eq8": {
+  "banks": {
+   "Main": ["1 Frequency A", "1 Gain A", "2 Frequency A", "2 Gain A", "3 Frequency A", "3 Gain A", "4 Frequency A", "4 Gain A"],
+   "Band On/Off": ["1 Filter On A", "2 Filter On A", "3 Filter On A", "4 Filter On A", "5 Filter On A", "6 Filter On A", "7 Filter On A", "8 Filter On A"],
+   "Frequency": ["1 Frequency A", "2 Frequency A", "3 Frequency A", "4 Frequency A", "5 Frequency A", "6 Frequency A", "7 Frequency A", "8 Frequency A"],
+   "Gain": ["1 Gain A", "2 Gain A", "3 Gain A", "4 Gain A", "5 Gain A", "6 Gain A", "7 Gain A", "8 Gain A"],
+   "Resonance": ["1 Q A", "2 Q A", "3 Q A", "4 Q A", "5 Q A", "6 Q A", "7 Q A", "8 Q A"],
+   "Filter Type": ["1 Filter Type A", "2 Filter Type A", "3 Filter Type A", "4 Filter Type A", "5 Filter Type A", "6 Filter Type A", "7 Filter Type A", "8 Filter Type A"],
+   "Output": ["Adaptive Q", "Scale", "Output"],
+   "EQs 3-5": ["3 Gain A", "3 Frequency A", "3 Q A", "4 Gain A", "4 Frequency A", "4 Q A", "5 Gain A", "5 Frequency A"]
+  },
+  "read": {
+   "Output": {"shown": ["0.00 dB", "2.00 dB"], "min": -12.0, "max": 12.0, "quantized": false},
+   "Scale": {"shown": ["100 %"], "min": -2.0, "max": 2.0, "quantized": false},
+   "Adaptive Q": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "1 Filter On A": {"shown": ["Off", "On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "1 Filter Type A": {"shown": ["High Pass 12dB", "High Pass 48dB", "Low Shelf"], "min": 0.0, "max": 7.0, "quantized": true, "items": ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "High Shelf", "Low Pass 12dB", "Low Pass 48dB"]},
+   "1 Frequency A": {"shown": ["110 Hz", "14.7 Hz", "140 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "1 Gain A": {"shown": ["0.00 dB"], "min": -15.0, "max": 15.0, "quantized": false},
+   "1 Q A": {"shown": ["0.71", "0.72", "0.75"], "min": 0.0, "max": 1.0, "quantized": false},
+   "1 Filter On B": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "1 Filter Type B": {"shown": ["High Pass 12dB"], "min": 0.0, "max": 7.0, "quantized": true, "items": ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "High Shelf", "Low Pass 12dB", "Low Pass 48dB"]},
+   "1 Frequency B": {"shown": ["40.0 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "1 Gain B": {"shown": ["0.00 dB"], "min": -15.0, "max": 15.0, "quantized": false},
+   "1 Q B": {"shown": ["0.71"], "min": 0.0, "max": 1.0, "quantized": false},
+   "2 Filter On A": {"shown": ["Off", "On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "2 Filter Type A": {"shown": ["Bel", "Bell", "Low Shelf"], "min": 0.0, "max": 7.0, "quantized": true, "items": ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "High Shelf", "Low Pass 12dB", "Low Pass 48dB"]},
+   "2 Frequency A": {"shown": ["2.55 kHz", "200 Hz", "206 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "2 Gain A": {"shown": ["-2.00 dB", "-2.50 dB", "-3.00 dB"], "min": -15.0, "max": 15.0, "quantized": false},
+   "2 Q A": {"shown": ["0.37", "0.70", "0.71"], "min": 0.0, "max": 1.0, "quantized": false},
+   "2 Filter On B": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "2 Filter Type B": {"shown": ["Low Shelf"], "min": 0.0, "max": 7.0, "quantized": true, "items": ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "High Shelf", "Low Pass 12dB", "Low Pass 48dB"]},
+   "2 Frequency B": {"shown": ["200 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "2 Gain B": {"shown": ["0.00 dB"], "min": -15.0, "max": 15.0, "quantized": false},
+   "2 Q B": {"shown": ["0.71"], "min": 0.0, "max": 1.0, "quantized": false},
+   "3 Filter On A": {"shown": ["Off", "On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "3 Filter Type A": {"shown": ["Bell"], "min": 0.0, "max": 7.0, "quantized": true, "items": ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "High Shelf", "Low Pass 12dB", "Low Pass 48dB"]},
+   "3 Frequency A": {"shown": ["1000 Hz", "117 Hz", "198 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "3 Gain A": {"shown": ["-1.00 dB", "-2.00 dB", "-2.50 dB"], "min": -15.0, "max": 15.0, "quantized": false},
+   "3 Q A": {"shown": ["0.47", "0.71", "0.80"], "min": 0.0, "max": 1.0, "quantized": false},
+   "3 Filter On B": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "3 Filter Type B": {"shown": ["Bell"], "min": 0.0, "max": 7.0, "quantized": true, "items": ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "High Shelf", "Low Pass 12dB", "Low Pass 48dB"]},
+   "3 Frequency B": {"shown": ["100.0 Hz", "117 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "3 Gain B": {"shown": ["-1.50 dB", "0.00 dB"], "min": -15.0, "max": 15.0, "quantized": false},
+   "3 Q B": {"shown": ["0.71"], "min": 0.0, "max": 1.0, "quantized": false},
+   "4 Filter On A": {"shown": ["Off", "On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "4 Filter Type A": {"shown": ["High Shelf"], "min": 0.0, "max": 7.0, "quantized": true, "items": ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "High Shelf", "Low Pass 12dB", "Low Pass 48dB"]},
+   "4 Frequency A": {"shown": ["10.0 kHz", "2.35 kHz", "5.00 kHz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "4 Gain A": {"shown": ["-2.00 dB", "0.00 dB", "0.50 dB"], "min": -15.0, "max": 15.0, "quantized": false},
+   "4 Q A": {"shown": ["0.71"], "min": 0.0, "max": 1.0, "quantized": false},
+   "4 Filter On B": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "4 Filter Type B": {"shown": ["Bell"], "min": 0.0, "max": 7.0, "quantized": true, "items": ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "High Shelf", "Low Pass 12dB", "Low Pass 48dB"]},
+   "4 Frequency B": {"shown": ["500 Hz", "689 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "4 Gain B": {"shown": ["0.00 dB", "1.00 dB"], "min": -15.0, "max": 15.0, "quantized": false},
+   "4 Q B": {"shown": ["0.71"], "min": 0.0, "max": 1.0, "quantized": false},
+   "5 Filter On A": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "5 Filter Type A": {"shown": ["Bell"], "min": 0.0, "max": 7.0, "quantized": true, "items": ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "High Shelf", "Low Pass 12dB", "Low Pass 48dB"]},
+   "5 Frequency A": {"shown": ["100.0 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "5 Gain A": {"shown": ["0.00 dB"], "min": -15.0, "max": 15.0, "quantized": false},
+   "5 Q A": {"shown": ["0.71"], "min": 0.0, "max": 1.0, "quantized": false},
+   "5 Filter On B": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "5 Filter Type B": {"shown": ["Bell"], "min": 0.0, "max": 7.0, "quantized": true, "items": ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "High Shelf", "Low Pass 12dB", "Low Pass 48dB"]},
+   "5 Frequency B": {"shown": ["2.00 kHz", "5.51 kHz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "5 Gain B": {"shown": ["0.00 dB", "1.50 dB"], "min": -15.0, "max": 15.0, "quantized": false},
+   "5 Q B": {"shown": ["0.71"], "min": 0.0, "max": 1.0, "quantized": false},
+   "6 Filter On A": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "6 Filter Type A": {"shown": ["Bell"], "min": 0.0, "max": 7.0, "quantized": true, "items": ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "High Shelf", "Low Pass 12dB", "Low Pass 48dB"]},
+   "6 Frequency A": {"shown": ["10.0 kHz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "6 Gain A": {"shown": ["0.00 dB"], "min": -15.0, "max": 15.0, "quantized": false},
+   "6 Q A": {"shown": ["0.71"], "min": 0.0, "max": 1.0, "quantized": false},
+   "6 Filter On B": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "6 Filter Type B": {"shown": ["Bell"], "min": 0.0, "max": 7.0, "quantized": true, "items": ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "High Shelf", "Low Pass 12dB", "Low Pass 48dB"]},
+   "6 Frequency B": {"shown": ["10.0 kHz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "6 Gain B": {"shown": ["0.00 dB"], "min": -15.0, "max": 15.0, "quantized": false},
+   "6 Q B": {"shown": ["0.71"], "min": 0.0, "max": 1.0, "quantized": false},
+   "7 Filter On A": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "7 Filter Type A": {"shown": ["Bell"], "min": 0.0, "max": 7.0, "quantized": true, "items": ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "High Shelf", "Low Pass 12dB", "Low Pass 48dB"]},
+   "7 Frequency A": {"shown": ["5.00 kHz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "7 Gain A": {"shown": ["0.00 dB"], "min": -15.0, "max": 15.0, "quantized": false},
+   "7 Q A": {"shown": ["0.71"], "min": 0.0, "max": 1.0, "quantized": false},
+   "7 Filter On B": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "7 Filter Type B": {"shown": ["High Shelf"], "min": 0.0, "max": 7.0, "quantized": true, "items": ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "High Shelf", "Low Pass 12dB", "Low Pass 48dB"]},
+   "7 Frequency B": {"shown": ["5.00 kHz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "7 Gain B": {"shown": ["0.00 dB"], "min": -15.0, "max": 15.0, "quantized": false},
+   "7 Q B": {"shown": ["0.71"], "min": 0.0, "max": 1.0, "quantized": false},
+   "8 Filter On A": {"shown": ["Off", "On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "8 Filter Type A": {"shown": ["Low Pass 12dB"], "min": 0.0, "max": 7.0, "quantized": true, "items": ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "High Shelf", "Low Pass 12dB", "Low Pass 48dB"]},
+   "8 Frequency A": {"shown": ["18.0 kHz", "2.78 kHz", "375 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "8 Gain A": {"shown": ["0.00 dB"], "min": -15.0, "max": 15.0, "quantized": false},
+   "8 Q A": {"shown": ["0.32", "0.63", "0.71"], "min": 0.0, "max": 1.0, "quantized": false},
+   "8 Filter On B": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "8 Filter Type B": {"shown": ["Low Pass 12dB"], "min": 0.0, "max": 7.0, "quantized": true, "items": ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "High Shelf", "Low Pass 12dB", "Low Pass 48dB"]},
+   "8 Frequency B": {"shown": ["18.0 kHz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "8 Gain B": {"shown": ["0.00 dB"], "min": -15.0, "max": 15.0, "quantized": false},
+   "8 Q B": {"shown": ["0.71"], "min": 0.0, "max": 1.0, "quantized": false}
+  },
+  "names": ["Band"]
+ },
+ "Erosion": {
+  "banks": {
+   "Main": ["Mode", "Frequency", "Width", "Amount"]
+  }
+ },
+ "Erosion2": {
+  "banks": {
+   "Main": ["Amount", "Noise Blend", "Frequency", "Filter Width", "Stereo Width"]
+  },
+  "read": {
+   "Amount": {"shown": ["20 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Frequency": {"shown": ["500 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Filter Width": {"shown": ["1.00 "], "min": 0.0, "max": 1.0, "quantized": false},
+   "Noise Blend": {"shown": ["50 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Stereo Width": {"shown": ["25 %"], "min": 0.0, "max": 1.0, "quantized": false}
+  }
+ },
+ "FilterDelay": {
+  "banks": {
+   "Main": ["2 Filter Freq", "2 Filter Width", "2 Time Delay", "2 Feedback", "1 Volume", "2 Volume", "3 Volume", "Dry"],
+   "L Filter": ["1 Input On", "1 Filter Freq", "1 Filter Width", "1 Feedback", "1 Delay Mode", "1 Time Delay", "1 Beat Swing", "1 Volume"],
+   "L+R Filter": ["2 Input On", "2 Filter Freq", "2 Filter Width", "2 Feedback", "2 Delay Mode", "2 Time Delay", "2 Beat Swing", "2 Volume"],
+   "R Filter": ["3 Input On", "3 Filter Freq", "3 Filter Width", "3 Feedback", "3 Delay Mode", "3 Time Delay", "3 Beat Swing", "3 Volume"],
+   "Mix": ["1 Pan", "2 Pan", "3 Pan", "1 Volume", "2 Volume", "3 Volume", "Dry"]
+  },
+  "names": ["1 Beat Delay", "2 Beat Delay", "3 Beat Delay"]
+ },
+ "FilterEQ3": {
+  "banks": {
+   "EQ": ["LowOn", "MidOn", "HighOn", "GainLo", "GainMid", "GainHi", "FreqLo", "FreqHi"],
+   "Slope": ["Slope"]
+  }
+ },
+ "Flanger": {
+  "banks": {
+   "Main": ["LFO Amount", "Sync", "Frequency", "Delay Time", "Hi Pass", "Env. Modulation", "Feedback", "Dry/Wet"],
+   "Envelope": ["Env. Attack", "Env. Release", "Env. Modulation", "Hi Pass", "Delay Time", "Feedback", "Polarity", "Dry/Wet"],
+   "LFO / S&H": ["LFO Amount", "LFO Waveform", "Sync", "Frequency", "LFO Stereo Mode", "LFO Width (Random)"]
+  },
+  "names": ["LFO Offset", "LFO Phase", "LFO Spin", "Sync Rate"]
+ },
+ "FrequencyShifter": {
+  "banks": {
+   "FreqDrive": ["Mode", "Ring Mod Frequency", "Wide", "Fine", "Drive On/Off", "Drive", "LFO Amount", "Dry/Wet"],
+   "LFO / S&H": ["LFO Amount", "LFO Waveform", "Sync", "LFO Frequency", "LFO Stereo Mode", "LFO Width (Random)"]
+  },
+  "names": ["Coarse", "LFO Offset", "LFO Phase", "LFO Spin", "Sync Rate"]
+ },
+ "Gate": {
+  "banks": {
+   "Gate": ["Threshold", "Return", "FlipMode", "LookAhead", "Attack", "Hold", "Release", "Floor"],
+   "Sidechain": ["S/C On", "S/C Gain", "S/C Mix", "S/C Listen", "S/C EQ On", "S/C EQ Type", "S/C EQ Freq", "S/C EQ Gain"]
+  },
+  "names": ["S/C EQ Q"]
+ },
+ "GlueCompressor": {
+  "banks": {
+   "Compression": ["Threshold", "Ratio", "Attack", "Release", "Peak Clip In", "Range", "Output", "Dry/Wet"],
+   "Sidechain": ["S/C On", "S/C Gain", "S/C Mix", "S/C EQ On", "S/C EQ Type", "S/C EQ Freq", "S/C EQ Gain"]
+  },
+  "read": {
+   "Threshold": {"shown": ["-10.8 dB", "-13.3 dB", "-5.00 dB"]},
+   "Range": {"shown": ["70.0 dB"]},
+   "Output": {"shown": ["0.00 dB", "1.50 dB", "2.00 dB"]},
+   "Attack": {"shown": ["1", "10", "30"]},
+   "Ratio": {"shown": ["2", "4"]},
+   "Release": {"shown": [".1", ".2", ".4"]},
+   "Dry/Wet": {"shown": ["100 %", "50 %", "70 %"]},
+   "Peak Clip In": {"shown": ["Off"]},
+   "S/C On": {"shown": ["Off"]},
+   "S/C Gain": {"shown": ["0.00 dB"]},
+   "S/C Mix": {"shown": ["100 %"]},
+   "S/C EQ Type": {"shown": ["High pass", "Peak"]},
+   "S/C EQ On": {"shown": ["On"]},
+   "S/C EQ Freq": {"shown": ["160 Hz", "81.1 Hz"]},
+   "S/C EQ Gain": {"shown": ["-2.00 dB", "0.00 dB"]},
+   "S/C EQ Q": {"shown": ["0.71"]}
+  }
+ },
+ "GrainDelay": {
+  "banks": {
+   "Pitch": ["Frequency", "Pitch", "Delay Mode", "Time Delay", "Random", "Spray", "Feedback", "DryWet"],
+   "Time": ["Delay Mode", "Time Delay", "Beat Swing", "Feedback", "DryWet"]
+  },
+  "names": ["Beat Delay"]
+ },
+ "Hybrid": {
+  "banks": {
+   "Main": ["Send Gain", "Routing", "Blend", "Algo Type", "Decay", "Size", "", "Dry/Wet"],
+   "Algorithm Pg1": ["Algo Type", "Decay", "Size", "DH Shape", "DH BassMult", "", "Width", "Dry/Wet"],
+   "Algorithm Pg2": ["Algo Type", "Pr Low Mult", "DH Bass X", "EQ Pre Algo", "Send Gain", "Blend", "Routing", "Dry/Wet"],
+   "EQ Pg1": ["EQ Pre Algo", "EQ Lo Type", "EQ Lo Freq", "EQ Low Gain", "EQ Hi Type", "EQ Hi Freq", "EQ Hi Gain", "Dry/Wet"],
+   "EQ Pg2": ["EQ Pre Algo", "EQ Peak 1 Freq", "EQ Peak 1 Q", "EQ Peak 1 Gain", "EQ Peak 2 Freq", "EQ Peak 2 Q", "EQ Peak 2 Gain", "Dry/Wet"],
+   "Global": ["Send Gain", "Predelay Sync", "Predelay", "Predelay FB", "Vintage", "Width", "Blend", "Dry/Wet"]
+  },
+  "names": ["Damping", "Diffusion", "EQ Hi Slope", "EQ Lo Slope", "Modulation", "Pr High Mult", "Pr X Over", "Predel. FB 16th", "Predelay 16th", "Qz Distance", "Qz Low Damp", "Sh Pitch Shift", "Sh Shimmer", "Ti Phase", "Ti Rate", "Ti Tide", "Ti Waveform"]
+ },
+ "InstrumentImpulse": {
+  "banks": {
+   "Main": ["Global Time", "Global Transpose", "1 Transpose", "2 Transpose", "3 Transpose", "4 Transpose", "5 Transpose", "6 Transpose"],
+   "Pad 1": ["1 Start", "1 Transpose", "1 Stretch Factor", "1 Saturator Drive", "1 Filter Freq", "1 Filter Res", "1 Pan", "1 Volume"],
+   "Pad 2": ["2 Start", "2 Transpose", "2 Stretch Factor", "2 Saturator Drive", "2 Filter Freq", "2 Filter Res", "2 Pan", "2 Volume"],
+   "Pad 3": ["3 Start", "3 Transpose", "3 Stretch Factor", "3 Saturator Drive", "3 Filter Freq", "3 Filter Res", "3 Pan", "3 Volume"],
+   "Pad 4": ["4 Start", "4 Transpose", "4 Stretch Factor", "4 Saturator Drive", "4 Filter Freq", "4 Filter Res", "4 Pan", "4 Volume"],
+   "Pad 5": ["5 Start", "5 Transpose", "5 Stretch Factor", "5 Saturator Drive", "5 Filter Freq", "5 Filter Res", "5 Pan", "5 Volume"],
+   "Pad 6": ["6 Start", "6 Transpose", "6 Stretch Factor", "6 Saturator Drive", "6 Filter Freq", "6 Filter Res", "6 Pan", "6 Volume"],
+   "Pad 7": ["7 Start", "7 Transpose", "7 Stretch Factor", "7 Saturator Drive", "7 Filter Freq", "7 Filter Res", "7 Pan", "7 Volume"],
+   "Pad 8": ["8 Start", "8 Transpose", "8 Stretch Factor", "8 Saturator Drive", "8 Filter Freq", "8 Filter Res", "8 Pan", "8 Volume"]
+  },
+  "names": ["1 Envelope Decay", "1 Envelope Type", "1 Filter <- Random", "1 Filter <- Vel", "1 Filter Type", "1 Pan <- Random", "1 Pan <- Vel", "1 Volume <- Vel", "2 Envelope Decay", "2 Envelope Type", "2 Filter <- Random", "2 Filter <- Vel", "2 Filter Type", "2 Pan <- Random", "2 Pan <- Vel", "2 Volume <- Vel", "3 Envelope Decay", "3 Envelope Type", "3 Filter <- Random", "3 Filter <- Vel", "3 Filter Type", "3 Pan <- Random", "3 Pan <- Vel", "3 Volume <- Vel", "4 Envelope Decay", "4 Envelope Type", "4 Filter <- Random", "4 Filter <- Vel", "4 Filter Type", "4 Pan <- Random", "4 Pan <- Vel", "4 Volume <- Vel", "5 Envelope Decay", "5 Envelope Type", "5 Filter <- Random", "5 Filter <- Vel", "5 Filter Type", "5 Pan <- Random", "5 Pan <- Vel", "5 Volume <- Vel", "6 Envelope Decay", "6 Envelope Type", "6 Filter <- Random", "6 Filter <- Vel", "6 Filter Type", "6 Pan <- Random", "6 Pan <- Vel", "6 Volume <- Vel", "7 Envelope Decay", "7 Envelope Type", "7 Filter <- Random", "7 Filter <- Vel", "7 Filter Type", "7 Pan <- Random", "7 Pan <- Vel", "7 Volume <- Vel", "8 Envelope Decay", "8 Envelope Type", "8 Filter <- Random", "8 Filter <- Vel", "8 Filter Type", "8 Pan <- Random", "8 Pan <- Vel", "8 Volume <- Vel", "Global Volume"]
+ },
+ "InstrumentMeld": {
+  "banks": {
+   "Main": ["MeldVoice_EngineA_Oscillator_OscillatorType", "MeldVoice_EngineA_Oscillator_Macro1", "MeldVoice_EngineA_Oscillator_Macro2", "MeldVoice_EngineA_Filter_Frequency", "MeldVoice_EngineB_Oscillator_OscillatorType", "MeldVoice_EngineB_Oscillator_Macro1", "MeldVoice_EngineB_Oscillator_Macro2", "MeldVoice_EngineB_Filter_Frequency"]
+  }
+ },
+ "InstrumentVector": {
+  "banks": {
+   "Main": ["Osc 1 Pos", "Osc 1 Transp", "Osc 2 Pos", "Osc 2 Transp", "Flt 1 Freq", "Flt 1 Res", "Global Mod Amount", "Volume"],
+   "Oscillator 1": ["Osc 1 Transp", "Osc 1 Detune", "Osc 1 Pos", "Osc 1 Effect 1", "Osc 1 Effect 2", "Osc 1 Pan", "Osc 1 Gain", "Osc 1 On"],
+   "Oscillator 2": ["Osc 2 Transp", "Osc 2 Detune", "Osc 2 Pos", "Osc 2 Effect 1", "Osc 2 Effect 2", "Osc 2 Pan", "Osc 2 Gain", "Osc 2 On"],
+   "Filter 1": ["Flt 1 On", "Flt 1 Freq", "Flt 1 Res", "Flt 1 Morph", "Flt 1 Type", "Flt 1 Slope", "Flt 1 LP/HP"],
+   "Filter 2": ["Flt 2 On", "Flt 2 Freq", "Flt 2 Res", "Flt 2 Morph", "Flt 2 Type", "Flt 2 Slope", "Flt 2 LP/HP"],
+   "Amp Envelope": ["Amp Attack", "Amp Decay", "Amp Sustain", "Amp Release", "Amp A Slope", "Amp D Slope", "Amp R Slope", "Amp Loop Mode"],
+   "Envelope 2/3": ["Env 2 Attack", "Env 2 Decay", "Env 2 Sustain", "Env 2 Release", "Env 3 Attack", "Env 3 Decay", "Env 3 Sustain", "Env 3 Release"],
+   "LFO 1/2": ["LFO 1 Amount", "LFO 1 Wave", "LFO 1 Synced", "LFO 1 Sync", "LFO 2 Amount", "LFO 2 Wave", "LFO 2 Synced", "LFO 2 Sync"],
+   "Global": ["Time", "Global Mod Amount", "Unison Amount", "Transpose", "Glide", "Sub Gain", "Sub Transpose", "Volume"]
+  },
+  "read": {
+   "Osc 1 On": {"shown": ["On"]},
+   "Osc 1 Transp": {"shown": ["7 st"]},
+   "Osc 1 Detune": {"shown": ["0 ct"]},
+   "Osc 1 Pos": {"shown": ["0.0 %"]},
+   "Osc 1 Effect 1": {"shown": ["0.0 %"]},
+   "Osc 1 Effect 2": {"shown": ["0.0 %"]},
+   "Osc 1 Pan": {"shown": ["C"]},
+   "Osc 1 Gain": {"shown": ["-6.0 dB"]},
+   "Osc 2 On": {"shown": ["On"]},
+   "Osc 2 Transp": {"shown": ["19 st"]},
+   "Osc 2 Detune": {"shown": ["0 ct"]},
+   "Osc 2 Pos": {"shown": ["0.0 %"]},
+   "Osc 2 Effect 1": {"shown": ["0.0 %"]},
+   "Osc 2 Effect 2": {"shown": ["0.0 %"]},
+   "Osc 2 Pan": {"shown": ["C"]},
+   "Osc 2 Gain": {"shown": ["0.0 dB"]},
+   "Sub On": {"shown": ["On"]},
+   "Sub Tone": {"shown": ["20 %"]},
+   "Sub Gain": {"shown": ["-10 dB"]},
+   "Sub Transpose": {"shown": ["0"]},
+   "Flt 1 On": {"shown": ["On"]},
+   "Flt 1 Type": {"shown": ["Lowpass"]},
+   "Flt 1 LP/HP": {"shown": ["Clean"]},
+   "Flt 1 BP/NO/MO": {"shown": ["Clean"]},
+   "Flt 1 Slope": {"shown": ["24"]},
+   "Flt 1 Freq": {"shown": ["100 Hz"]},
+   "Flt 1 Res": {"shown": ["36 %"]},
+   "Flt 1 Drive": {"shown": ["0.00 dB"]},
+   "Flt 1 Morph": {"shown": ["0 lp/bp"]},
+   "Flt 2 On": {"shown": ["On"]},
+   "Flt 2 Type": {"shown": ["Highpass"]},
+   "Flt 2 LP/HP": {"shown": ["Clean"]},
+   "Flt 2 BP/NO/MO": {"shown": ["Clean"]},
+   "Flt 2 Slope": {"shown": ["12"]},
+   "Flt 2 Freq": {"shown": ["60.0 Hz"]},
+   "Flt 2 Res": {"shown": ["0.0 %"]},
+   "Flt 2 Drive": {"shown": ["0.00 dB"]},
+   "Flt 2 Morph": {"shown": ["0 lp/bp"]},
+   "Amp Attack": {"shown": ["0.00 ms"]},
+   "Amp Decay": {"shown": ["2.00 s"]},
+   "Amp Release": {"shown": ["450 ms"]},
+   "Amp A Slope": {"shown": ["0.0 %"]},
+   "Amp D Slope": {"shown": ["50 %"]},
+   "Amp R Slope": {"shown": ["50 %"]},
+   "Amp Sustain": {"shown": ["-inf dB"]},
+   "Amp Loop Mode": {"shown": ["None"]},
+   "Env 2 Attack": {"shown": ["0.00 ms"]},
+   "Env 2 Decay": {"shown": ["550 ms"]},
+   "Env 2 Release": {"shown": ["60.0 ms"]},
+   "Env 2 A Slope": {"shown": ["0.0 %"]},
+   "Env 2 D Slope": {"shown": ["50 %"]},
+   "Env 2 R Slope": {"shown": ["50 %"]},
+   "Env 2 Initial": {"shown": ["0.0 %"]},
+   "Env 2 Peak": {"shown": ["100 %"]},
+   "Env 2 Sustain": {"shown": ["0.0 %"]},
+   "Env 2 Final": {"shown": ["0.0 %"]},
+   "Env 2 Loop Mode": {"shown": ["Trigger"]},
+   "Env 3 Attack": {"shown": ["0.00 ms"]},
+   "Env 3 Decay": {"shown": ["1.75 s"]},
+   "Env 3 Release": {"shown": ["600 ms"]},
+   "Env 3 A Slope": {"shown": ["0.0 %"]},
+   "Env 3 D Slope": {"shown": ["50 %"]},
+   "Env 3 R Slope": {"shown": ["50 %"]},
+   "Env 3 Initial": {"shown": ["0.0 %"]},
+   "Env 3 Peak": {"shown": ["100 %"]},
+   "Env 3 Sustain": {"shown": ["0.0 %"]},
+   "Env 3 Final": {"shown": ["0.0 %"]},
+   "Env 3 Loop Mode": {"shown": ["None"]},
+   "LFO 1 Retrig On": {"shown": ["On"]},
+   "LFO 1 Wave": {"shown": ["Sine"]},
+   "LFO 1 Amount": {"shown": ["100 %"]},
+   "LFO 1 Morph": {"shown": ["0.0 %"]},
+   "LFO 1 Offset": {"shown": ["0.0°"]},
+   "LFO 1 Sync": {"shown": ["Free"]},
+   "LFO 1 Freq": {"shown": ["1.00 Hz"]},
+   "LFO 1 Synced": {"shown": ["1/8"]},
+   "LFO 1 Attack": {"shown": ["0.00 ms"]},
+   "LFO 2 Retrig On": {"shown": ["On"]},
+   "LFO 2 Wave": {"shown": ["Sine"]},
+   "LFO 2 Amount": {"shown": ["100 %"]},
+   "LFO 2 Morph": {"shown": ["0.0 %"]},
+   "LFO 2 Offset": {"shown": ["0.0°"]},
+   "LFO 2 Sync": {"shown": ["Free"]},
+   "LFO 2 Freq": {"shown": ["1.00 Hz"]},
+   "LFO 2 Synced": {"shown": ["1/8"]},
+   "LFO 2 Attack": {"shown": ["0.00 ms"]},
+   "Time": {"shown": ["0.0 %"]},
+   "Global Mod Amount": {"shown": ["100 %"]},
+   "Unison Amount": {"shown": ["0.0 %"]},
+   "Transpose": {"shown": ["0 st"]},
+   "Glide": {"shown": ["0.00 ms"]},
+   "Volume": {"shown": ["-4.6 dB"]}
+  },
+  "names": ["Mono On", "Osc 1 Category", "Osc 1 Effect Type", "Osc 1 Pitch", "Osc 1 Table", "Osc 2 Category", "Osc 2 Effect Type", "Osc 2 Pitch", "Osc 2 Table", "Unison Mode"]
+ },
+ "Limiter": {
+  "banks": {
+   "Main": ["Input Gain", "Release", "Ceiling", "Link", "M/S Link", "Lookahead", "Mode", "Auto"]
+  },
+  "read": {
+   "Input Gain": {"shown": ["0.0 dB", "1.0 dB", "2.0 dB"]},
+   "Ceiling": {"shown": ["-0.0 dB", "-0.3 dB", "-0.5 dB"]},
+   "Release": {"shown": ["100 ms", "300 ms"]},
+   "Auto": {"shown": ["On"]},
+   "Link": {"shown": ["100 %"]},
+   "M/S Link": {"shown": ["0.0 %"]},
+   "Lookahead": {"shown": ["3 ms", "6 ms"]},
+   "Routing": {"shown": ["L/R"]},
+   "Mode": {"shown": ["Standard", "True Peak"]},
+   "Maximize On": {"shown": ["Off"]},
+   "Threshold": {"shown": ["-0.3 dB", "0.0 dB"]},
+   "Output": {"shown": ["0.0 dB"]}
+  }
+ },
+ "Looper": {
+  "banks": {
+   "Main": ["State", "Speed", "Reverse", "Quantization", "Monitor", "Song Control", "Tempo Control", "Feedback"]
+  }
+ },
+ "LoungeLizard": {
+  "banks": {
+   "Main": ["M Stiffness", "M Force", "Noise Amount", "F Tine Vol", "F Tone Vol", "F Release", "P Symmetry", "Volume"],
+   "Mallet": ["M Stiffness", "M Force", "Noise Pitch", "Noise Decay", "Noise Amount", "M Stiff < Vel", "M Force < Vel", "Volume"],
+   "Fork": ["F Tine Color", "F Tine Decay", "F Tine Vol", "F Tone Vol", "F Tone Decay", "F Release", "F Tine < Key", "Volume"],
+   "Damper": ["Damp Tone", "Damp Balance", "Damp Amount", "Volume"],
+   "Pickup": ["P Symmetry", "P Distance", "P Amp In", "P Amp Out", "Pickup Model", "P Amp < Key", "Volume"],
+   "Modulation": ["M Stiff < Vel", "M Stiff < Key", "M Force < Vel", "M Force < Key", "Noise < Key", "F Tine < Key", "P Amp < Key", "Volume"],
+   "Global": ["KB Stretch", "PB Range", "Voices", "Semitone", "Detune", "Volume"]
+  },
+  "names": ["Note PB Range"]
+ },
+ "MidiArpeggiator": {
+  "banks": {
+   "Main": ["Style", "Synced Rate", "Gate", "Offset", "Hold On", "Tranpose Key", "Transp. Steps", "Transp. Dist."],
+   "Rhythm": ["Sync On", "Synced Rate", "Groove", "Offset", "Repeats", "Gate", "Retrigger Mode", "Ret. Interval"],
+   "Pitch/Vel.": ["Tranpose Mode", "Tranpose Key", "Transp. Steps", "Transp. Dist.", "Velocity On", "Vel. Retrigger", "Velocity Decay", "Velocity Target"]
+  },
+  "read": {
+   "Style": {"shown": ["Up", "UpDown"], "min": 0.0, "max": 17.0, "quantized": true, "items": ["Up", "Down", "UpDown", "DownUp", "Up & Down", "Down & Up", "Converge", "Diverge", "Con & Diverge", "Pinky Up", "Pinky UpDown", "Thumb Up", "Thumb UpDown", "Play Order", "Chord Trigger", "Random", "Random Other", "Random Once"]},
+   "Offset": {"shown": ["0"], "min": -8.0, "max": 8.0, "quantized": false},
+   "Repeats": {"shown": ["∞"], "min": 0.0, "max": 16.0, "quantized": false},
+   "Sync On": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Synced Rate": {"shown": ["1/128", "1/8"], "min": 0.0, "max": 13.0, "quantized": false},
+   "Groove": {"shown": ["Straight", "Swing 16"], "min": 0.0, "max": 3.0, "quantized": true, "items": ["Straight", "Swing 8", "Swing 16", "Swing 32"]},
+   "Free Rate": {"shown": ["20.0 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Gate": {"shown": ["50 %", "60 %"], "min": 1.0, "max": 200.0, "quantized": false},
+   "Retrigger Mode": {"shown": ["Beat", "Off"], "min": 0.0, "max": 2.0, "quantized": true, "items": ["Off", "Note", "Beat"]},
+   "Ret. Interval": {"shown": ["1", "3/4"], "min": 0.0, "max": 14.0, "quantized": false},
+   "Hold On": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Tranpose Mode": {"shown": ["Chromatic"], "min": 0.0, "max": 35.0, "quantized": true, "items": ["Chromatic", "Major", "Minor", "Dorian", "Mixolydian", "Lydian", "Phrygian", "Locrian", "Whole Tone", "Half-whole Dim.", "Whole-half Dim.", "Minor Blues", "Minor Pentatonic", "Major Pentatonic", "Harmonic Minor", "Harmonic Major", "Dorian #4", "Phrygian Dominant", "Melodic Minor", "Lydian Augmented", "Lydian Dominant", "Super Locrian", "8-Tone Spanish", "Bhairav", "Hungarian Minor", "Hirajoshi", "In-Sen", "Iwato", "Kumoi", "Pelog Selisir", "Pelog Tembung", "Messiaen 3", "Messiaen 4", "Messiaen 5", "Messiaen 6", "Messiaen 7"]},
+   "Tranpose Key": {"shown": ["C"], "min": 0.0, "max": 11.0, "quantized": true, "items": ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]},
+   "Transp. Steps": {"shown": ["0"], "min": 0.0, "max": 8.0, "quantized": false},
+   "Transp. Dist.": {"shown": ["+12 st"], "min": -24.0, "max": 24.0, "quantized": false},
+   "Velocity On": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Vel. Retrigger": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Velocity Decay": {"shown": ["1.00 s"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Velocity Target": {"shown": ["64"], "min": 0.0, "max": 127.0, "quantized": false},
+   "Use Current Scale": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]}
+  }
+ },
+ "MidiCcControl": {
+  "banks": {
+   "1-8": ["Mod Wheel", "Pitch Bend", "Pressure", "Custom A", "Custom B", "Custom C", "Custom D", "Custom E"],
+   "9-16": ["Custom F", "Custom G", "Custom H", "Custom I", "Custom J", "Custom K", "Custom L", "Custom M"]
+  }
+ },
+ "MidiChord": {
+  "banks": {
+   "Main": ["Shift1", "Shift2", "Shift3", "Shift4", "Shift5", "Velocity5", "Shift6", "Velocity6"],
+   "Shift": ["Shift1", "Shift2", "Shift3", "Shift4", "Shift5", "Shift6"],
+   "Shift %": ["Velocity1", "Velocity2", "Velocity3", "Velocity4", "Velocity5", "Velocity6"]
+  }
+ },
+ "MidiNoteLength": {
+  "banks": {
+   "Main": ["Trigger Source", "Sync On", "Synced Length", "Gate", "Release Velocity", "Decay Time", "Decay Key Scale", "Latch"]
+  },
+  "names": ["Time Length"]
+ },
+ "MidiPitcher": {
+  "banks": {
+   "Main": ["Pitch", "Range", "Lowest"]
+  },
+  "read": {
+   "Pitch": {"shown": ["+12 st"]},
+   "Pitch Scale Degrees": {"shown": ["0 sd"]},
+   "Lowest": {"shown": ["C-2"]},
+   "Range": {"shown": ["+127 st"]},
+   "Mode": {"shown": ["Block"]},
+   "Use Current Scale": {"shown": ["Off"]},
+   "Step Width": {"shown": ["12 st"]},
+   "Step Width Scale Degrees": {"shown": ["7 sd"]}
+  }
+ },
+ "MidiRandom": {
+  "banks": {
+   "Main": ["Chance", "Choices", "Mode", "Interval", "Sign"]
+  }
+ },
+ "MidiScale": {
+  "banks": {
+   "Main": ["Base", "Transpose", "Range", "Lowest", "Fold"]
+  }
+ },
+ "MidiVelocity": {
+  "banks": {
+   "Main": ["Mode", "Drive", "Compand", "Out Hi", "Out Low", "Range", "Lowest", "Random"]
+  }
+ },
+ "MultiSampler": {
+  "banks": {
+   "Main": ["Filter Freq", "Filter Res", "Fe < Env", "Fe Decay", "Ve Attack", "Ve Release", "Transpose", "Volume"],
+   "Volume": ["Volume", "Ve Attack", "Ve Decay", "Ve Sustain", "Ve Release", "Vol < Vel", "Ve R < Vel", "Time"],
+   "Filter": ["Filter Type", "Filter Morph", "Filter Freq", "Filter Res", "Filt < Vel", "Filt < Key", "Fe < Env", "Shaper Amt"],
+   "Filter Envelope": ["Fe Attack", "Fe Peak", "Fe Decay", "Fe Sustain", "Fe Release", "Fe End", "Fe Mode", "Fe Loop"],
+   "LFO 1": ["L 1 On", "L 1 Wave", "L 1 Sync", "L 1 Sync Rate", "Vol < LFO", "Filt < LFO", "Pan < LFO", "Pitch < LFO"],
+   "LFO 2": ["L 2 On", "L 2 Wave", "L 2 Sync", "L 2 Sync Rate", "L 2 R < Key", "L 2 Offset", "L 2 St Mode", "L 2 Spin"],
+   "LFO 3": ["L 3 On", "L 3 Wave", "L 3 Sync", "L 3 Sync Rate", "L 3 R < Key", "L 3 Offset", "L 3 St Mode", "L 3 Spin"],
+   "Oscillator": ["O Mode", "O Volume", "O Coarse", "O Fine", "Oe Attack", "Oe Decay", "Oe Sustain", "Oe Release"],
+   "Pitch": ["Transpose", "Spread", "Pe < Env", "Pe Attack", "Pe Peak", "Pe Decay", "Pe Sustain", "Pe Release"]
+  },
+  "names": ["Ae < Env", "Ae Attack", "Ae Decay", "Ae End", "Ae Init", "Ae Loop", "Ae Mode", "Ae On", "Ae Peak", "Ae R < Vel", "Ae Release", "Ae Retrig", "Ae Sustain", "Detune", "F On", "Fe Init", "Fe On", "Fe R < Vel", "Fe Retrig", "Filter Circuit - BP/NO/Morph", "Filter Circuit - LP/HP", "Filter Drive", "Filter Res (Legacy)", "Filter Slope", "Filter Type (Legacy)", "Glide Mode", "Glide Time", "Key Zone Shift", "L 1 Attack", "L 1 Offset", "L 1 Rate", "L 1 Retrig", "L 2 Attack", "L 2 Phase", "L 2 Rate", "L 2 Retrig", "L 3 Attack", "L 3 Phase", "L 3 Rate", "L 3 Retrig", "O Fix Freq", "O Fix Freq Mul", "O Fix On", "O Type", "Oe End", "Oe Init", "Oe Loop", "Oe Mode", "Oe Peak", "Oe Retrig", "Osc On", "Pan", "Pan < Rnd", "Pe End", "Pe Init", "Pe Loop", "Pe Mode", "Pe On", "Pe R < Vel", "Pe Retrig", "Shaper On", "Shaper Type", "Time < Key", "Ve Init", "Ve Loop", "Ve Mode", "Ve Peak", "Ve Retrig"]
+ },
+ "MultibandDynamics": {
+  "banks": {
+   "Main": ["Above Threshold (Low)", "Above Ratio (Low)", "Above Threshold (Mid)", "Above Ratio (Mid)", "Above Threshold (High)", "Above Ratio (High)", "Output", "Amount"],
+   "Low Band": ["Band Activator (Low)", "Input Gain (Low)", "Below Threshold (Low)", "Below Ratio (Low)", "Above Threshold (Low)", "Above Ratio (Low)", "Attack Time (Low)", "Release Time (Low)"],
+   "Mid Band": ["Band Activator (Mid)", "Input Gain (Mid)", "Below Threshold (Mid)", "Below Ratio (Mid)", "Above Threshold (Mid)", "Above Ratio (Mid)", "Attack Time (Mid)", "Release Time (Mid)"],
+   "High Band": ["Band Activator (High)", "Input Gain (High)", "Below Threshold (High)", "Below Ratio (High)", "Above Threshold (High)", "Above Ratio (High)", "Attack Time (High)", "Release Time (High)"],
+   "Mix & Split": ["Output Gain (Low)", "Low-Mid Crossover", "Output Gain (Mid)", "Mid-High Crossover", "Output Gain (High)", "Peak/RMS Mode", "Amount", "Output"],
+   "Sidechain": ["S/C On", "S/C Mix", "S/C Gain", "Time Scaling", "Soft Knee On/Off"]
+  },
+  "read": {
+   "Low-Mid Crossover": {"shown": ["120 Hz"]},
+   "Mid-High Crossover": {"shown": ["4.00 kHz"]},
+   "Soft Knee On/Off": {"shown": ["On"]},
+   "Peak/RMS Mode": {"shown": ["RMS"]},
+   "Output": {"shown": ["0.00 dB"]},
+   "Amount": {"shown": ["20 %"]},
+   "Time Scaling": {"shown": ["100 %"]},
+   "Output Gain (Low)": {"shown": ["0.50 dB"]},
+   "Output Gain (Mid)": {"shown": ["0.00 dB"]},
+   "Output Gain (High)": {"shown": ["0.30 dB"]},
+   "Input Gain (Low)": {"shown": ["0.00 dB"]},
+   "Input Gain (Mid)": {"shown": ["0.00 dB"]},
+   "Input Gain (High)": {"shown": ["0.00 dB"]},
+   "Band Activator (Low)": {"shown": ["On"]},
+   "Band Activator (Mid)": {"shown": ["On"]},
+   "Band Activator (High)": {"shown": ["On"]},
+   "Above Threshold (Low)": {"shown": ["-15.0 dB"]},
+   "Above Threshold (Mid)": {"shown": ["-18.0 dB"]},
+   "Above Threshold (High)": {"shown": ["-20.0 dB"]},
+   "Below Threshold (Low)": {"shown": ["-60.0 dB"]},
+   "Below Threshold (Mid)": {"shown": ["-60.0 dB"]},
+   "Below Threshold (High)": {"shown": ["-60.0 dB"]},
+   "Above Ratio (Low)": {"shown": ["1 : 1.33"]},
+   "Above Ratio (Mid)": {"shown": ["1 : 1.25"]},
+   "Above Ratio (High)": {"shown": ["1 : 1.43"]},
+   "Below Ratio (Low)": {"shown": ["1 : 1.00"]},
+   "Below Ratio (Mid)": {"shown": ["1 : 1.00"]},
+   "Below Ratio (High)": {"shown": ["1 : 1.00"]},
+   "Attack Time (Low)": {"shown": ["50.0 ms"]},
+   "Attack Time (Mid)": {"shown": ["10.0 ms"]},
+   "Attack Time (High)": {"shown": ["5.00 ms"]},
+   "Release Time (Low)": {"shown": ["300 ms"]},
+   "Release Time (Mid)": {"shown": ["200 ms"]},
+   "Release Time (High)": {"shown": ["100 ms"]},
+   "S/C On": {"shown": ["Off"]},
+   "S/C Gain": {"shown": ["0.00 dB"]},
+   "S/C Mix": {"shown": ["100 %"]}
+  }
+ },
+ "Operator": {
+  "banks": {
+   "Main": ["Filter Freq", "Filter Res", "A Coarse", "A Fine", "B Coarse", "B Fine", "Osc-B Level", "Volume"],
+   "Oscillator A": ["Ae Attack", "Ae Decay", "Ae Sustain", "Ae Release", "A Coarse", "A Fine", "Osc-A Lev < Vel", "Osc-A Level"],
+   "Oscillator B": ["Be Attack", "Be Decay", "Be Sustain", "Be Release", "B Coarse", "B Fine", "Osc-B Lev < Vel", "Osc-B Level"],
+   "Oscillator C": ["Ce Attack", "Ce Decay", "Ce Sustain", "Ce Release", "C Coarse", "C Fine", "Osc-C Lev < Vel", "Osc-C Level"],
+   "Oscillator D": ["De Attack", "De Decay", "De Sustain", "De Release", "D Coarse", "D Fine", "Osc-D Lev < Vel", "Osc-D Level"],
+   "LFO": ["Le Attack", "Le Decay", "Le Sustain", "Le Release", "LFO Sync", "LFO Amt", "LFO Type", "LFO R < K"],
+   "Filter": ["Fe Attack", "Fe Decay", "Fe Sustain", "Fe Release", "Filter Freq", "Filter Res", "Fe R < Vel", "Fe Amount"],
+   "Pitch Modulation": ["Pe Attack", "Pe Decay", "Pe Sustain", "Pe Release", "Pe Init", "Glide Time", "Pe Amount", "Spread"],
+   "Routing": ["Time < Key", "Panorama", "Pan < Key", "Pan < Rnd", "Algorithm", "Time", "Tone", "Volume"]
+  },
+  "read": {
+   "Algorithm": {"shown": ["Alg. 1", "Alg. 11"], "min": 0.0, "max": 10.0, "quantized": true, "items": ["Alg. 1", "Alg. 2", "Alg. 3", "Alg. 4", "Alg. 5", "Alg. 6", "Alg. 7", "Alg. 8", "Alg. 9", "Alg. 10", "Alg. 11"]},
+   "Transpose": {"shown": ["0 st"], "min": -48.0, "max": 48.0, "quantized": false},
+   "PB Range": {"shown": ["+5 st"], "min": 0.0, "max": 24.0, "quantized": false},
+   "Volume": {"shown": ["-18 dB", "-6.0 dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Panorama": {"shown": ["C"], "min": -1.0, "max": 1.0, "quantized": false},
+   "Pan < Key": {"shown": ["0"], "min": 0.0, "max": 100.0, "quantized": false},
+   "Pan < Rnd": {"shown": ["0"], "min": 0.0, "max": 100.0, "quantized": false},
+   "Tone": {"shown": ["70 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Spread": {"shown": ["0 %"], "min": 0.0, "max": 100.0, "quantized": false},
+   "Glide On": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Glide Time": {"shown": ["50.0 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Osc-A On": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "A Coarse": {"shown": ["1"], "min": 0.0, "max": 48.0, "quantized": false},
+   "A Fine": {"shown": ["0"], "min": 0.0, "max": 1000.0, "quantized": false},
+   "A Freq<Vel": {"shown": ["0"], "min": -100.0, "max": 100.0, "quantized": false},
+   "A Quantize": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "A Fix On ": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "A Fix Freq": {"shown": ["100 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "A Fix Freq Mul": {"shown": ["1"], "min": 0.0, "max": 5.0, "quantized": false},
+   "Osc-A Level": {"shown": ["0.0 dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Osc-A Retrig": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Osc-A Phase": {"shown": ["0 %"], "min": 0.0, "max": 100.0, "quantized": false},
+   "Osc-A Lev < Vel": {"shown": ["0 %", "50 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Osc-A Lev < Key": {"shown": ["0 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Osc-A Wave": {"shown": ["Saw 32", "Sine"], "min": 0.0, "max": 22.0, "quantized": true, "items": ["Sine", "Sine 4 Bit", "Sine 8 Bit", "Saw 3", "Saw 4", "Saw 6", "Saw 8", "Saw 16", "Saw 32", "Saw 64", "Saw D", "Square 3", "Square 4", "Square 6", "Square 8", "Square 16", "Square 32", "Square 64", "Square D", "Triangle", "Noise Looped", "Noise White", "User"]},
+   "Osc-A Feedb": {"shown": ["0 %"], "min": 0.0, "max": 100.0, "quantized": false},
+   "Osc-A < Pe": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Osc-A < LFO": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Ae Attack": {"shown": ["0.00 ms", "2.00 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ae Init": {"shown": ["-inf dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ae Decay": {"shown": ["1.00 s", "300 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ae Peak": {"shown": ["0.0 dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ae Sustain": {"shown": ["-12 dB", "0.0 dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ae Release": {"shown": ["120 ms", "400 ms", "60.0 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ae Mode": {"shown": ["None"], "min": 0.0, "max": 4.0, "quantized": true, "items": ["None", "Loop", "Beat", "Sync", "Trigger"]},
+   "Ae Loop": {"shown": ["100 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ae Retrig": {"shown": ["1/16"], "min": 0.0, "max": 14.0, "quantized": false},
+   "Ae R < Vel": {"shown": ["0 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Osc-B On": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "B Coarse": {"shown": ["1", "2"], "min": 0.0, "max": 48.0, "quantized": false},
+   "B Fine": {"shown": ["0"], "min": 0.0, "max": 1000.0, "quantized": false},
+   "B Freq<Vel": {"shown": ["0"], "min": -100.0, "max": 100.0, "quantized": false},
+   "B Quantize": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "B Fix On ": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "B Fix Freq": {"shown": ["100 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "B Fix Freq Mul": {"shown": ["1"], "min": 0.0, "max": 5.0, "quantized": false},
+   "Osc-B Level": {"shown": ["-15 dB", "-inf dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Osc-B Retrig": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Osc-B Phase": {"shown": ["0 %"], "min": 0.0, "max": 100.0, "quantized": false},
+   "Osc-B Lev < Vel": {"shown": ["0 %", "50 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Osc-B Lev < Key": {"shown": ["0 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Osc-B Wave": {"shown": ["Sine"], "min": 0.0, "max": 22.0, "quantized": true, "items": ["Sine", "Sine 4 Bit", "Sine 8 Bit", "Saw 3", "Saw 4", "Saw 6", "Saw 8", "Saw 16", "Saw 32", "Saw 64", "Saw D", "Square 3", "Square 4", "Square 6", "Square 8", "Square 16", "Square 32", "Square 64", "Square D", "Triangle", "Noise Looped", "Noise White", "User"]},
+   "Osc-B Feedb": {"shown": ["0 %"], "min": 0.0, "max": 100.0, "quantized": false},
+   "Osc-B < Pe": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Osc-B < LFO": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Be Attack": {"shown": ["0.00 ms", "2.00 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Be Init": {"shown": ["-inf dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Be Decay": {"shown": ["1000 ms", "400 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Be Peak": {"shown": ["0.0 dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Be Sustain": {"shown": ["-24 dB", "0.0 dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Be Release": {"shown": ["400 ms", "80.0 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Be Mode": {"shown": ["None"], "min": 0.0, "max": 4.0, "quantized": true, "items": ["None", "Loop", "Beat", "Sync", "Trigger"]},
+   "Be Loop": {"shown": ["100 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Be Retrig": {"shown": ["1/16"], "min": 0.0, "max": 14.0, "quantized": false},
+   "Be R < Vel": {"shown": ["0 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Osc-C On": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "C Coarse": {"shown": ["1"], "min": 0.0, "max": 48.0, "quantized": false},
+   "C Fine": {"shown": ["0"], "min": 0.0, "max": 1000.0, "quantized": false},
+   "C Freq<Vel": {"shown": ["0"], "min": -100.0, "max": 100.0, "quantized": false},
+   "C Quantize": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "C Fix On ": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "C Fix Freq": {"shown": ["100 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "C Fix Freq Mul": {"shown": ["1"], "min": 0.0, "max": 5.0, "quantized": false},
+   "Osc-C Level": {"shown": ["-inf dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Osc-C Retrig": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Osc-C Phase": {"shown": ["0 %"], "min": 0.0, "max": 100.0, "quantized": false},
+   "Osc-C Lev < Vel": {"shown": ["50 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Osc-C Lev < Key": {"shown": ["0 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Osc-C Wave": {"shown": ["Sine"], "min": 0.0, "max": 22.0, "quantized": true, "items": ["Sine", "Sine 4 Bit", "Sine 8 Bit", "Saw 3", "Saw 4", "Saw 6", "Saw 8", "Saw 16", "Saw 32", "Saw 64", "Saw D", "Square 3", "Square 4", "Square 6", "Square 8", "Square 16", "Square 32", "Square 64", "Square D", "Triangle", "Noise Looped", "Noise White", "User"]},
+   "Osc-C Feedb": {"shown": ["0 %"], "min": 0.0, "max": 100.0, "quantized": false},
+   "Osc-C < Pe": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Osc-C < LFO": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Ce Attack": {"shown": ["0.00 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ce Init": {"shown": ["-inf dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ce Decay": {"shown": ["400 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ce Peak": {"shown": ["0.0 dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ce Sustain": {"shown": ["-24 dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ce Release": {"shown": ["400 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ce Mode": {"shown": ["None"], "min": 0.0, "max": 4.0, "quantized": true, "items": ["None", "Loop", "Beat", "Sync", "Trigger"]},
+   "Ce Loop": {"shown": ["100 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ce Retrig": {"shown": ["1/16"], "min": 0.0, "max": 14.0, "quantized": false},
+   "Ce R < Vel": {"shown": ["0 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Osc-D On": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "D Coarse": {"shown": ["1"], "min": 0.0, "max": 48.0, "quantized": false},
+   "D Fine": {"shown": ["0"], "min": 0.0, "max": 1000.0, "quantized": false},
+   "D Freq<Vel": {"shown": ["0"], "min": -100.0, "max": 100.0, "quantized": false},
+   "D Quantize": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "D Fix On ": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "D Fix Freq": {"shown": ["100 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "D Fix Freq Mul": {"shown": ["1"], "min": 0.0, "max": 5.0, "quantized": false},
+   "Osc-D Level": {"shown": ["-inf dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Osc-D Retrig": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Osc-D Phase": {"shown": ["0 %"], "min": 0.0, "max": 100.0, "quantized": false},
+   "Osc-D Lev < Vel": {"shown": ["50 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Osc-D Lev < Key": {"shown": ["0 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Osc-D Wave": {"shown": ["Sine"], "min": 0.0, "max": 22.0, "quantized": true, "items": ["Sine", "Sine 4 Bit", "Sine 8 Bit", "Saw 3", "Saw 4", "Saw 6", "Saw 8", "Saw 16", "Saw 32", "Saw 64", "Saw D", "Square 3", "Square 4", "Square 6", "Square 8", "Square 16", "Square 32", "Square 64", "Square D", "Triangle", "Noise Looped", "Noise White", "User"]},
+   "Osc-D Feedb": {"shown": ["0 %"], "min": 0.0, "max": 100.0, "quantized": false},
+   "Osc-D < Pe": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Osc-D < LFO": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "De Attack": {"shown": ["0.00 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "De Init": {"shown": ["-inf dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "De Decay": {"shown": ["400 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "De Peak": {"shown": ["0.0 dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "De Sustain": {"shown": ["-24 dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "De Release": {"shown": ["400 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "De Mode": {"shown": ["None"], "min": 0.0, "max": 4.0, "quantized": true, "items": ["None", "Loop", "Beat", "Sync", "Trigger"]},
+   "De Loop": {"shown": ["100 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "De Retrig": {"shown": ["1/16"], "min": 0.0, "max": 14.0, "quantized": false},
+   "De R < Vel": {"shown": ["0 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Time": {"shown": ["0 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Time < Key": {"shown": ["0 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Pe On": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Pe Attack": {"shown": ["0.00 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Pe Init": {"shown": ["+12 st"], "min": -48.0, "max": 48.0, "quantized": false},
+   "Pe A Slope": {"shown": ["0.0 %"], "min": -1.0, "max": 1.0, "quantized": false},
+   "Pe Decay": {"shown": ["400 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Pe Peak": {"shown": ["+12 st"], "min": -48.0, "max": 48.0, "quantized": false},
+   "Pe D Slope": {"shown": ["100 %"], "min": -1.0, "max": 1.0, "quantized": false},
+   "Pe Sustain": {"shown": ["0 st"], "min": -48.0, "max": 48.0, "quantized": false},
+   "Pe Release": {"shown": ["50.0 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Pe End": {"shown": ["0 st"], "min": -48.0, "max": 48.0, "quantized": false},
+   "Pe R Slope": {"shown": ["100 %"], "min": -1.0, "max": 1.0, "quantized": false},
+   "Pe Mode": {"shown": ["None"], "min": 0.0, "max": 4.0, "quantized": true, "items": ["None", "Loop", "Beat", "Sync", "Trigger"]},
+   "Pe Loop": {"shown": ["100 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Pe Retrig": {"shown": ["1/16"], "min": 0.0, "max": 14.0, "quantized": false},
+   "Pe R < Vel": {"shown": ["0 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Pe Amount": {"shown": ["100 %"], "min": -1.0, "max": 1.0, "quantized": false},
+   "Pe Amt A": {"shown": ["100 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Pe Dst B": {"shown": ["Off"], "min": 0.0, "max": 23.0, "quantized": true, "items": ["Off", "OSC Volume A", "OSC Volume B", "OSC Volume C", "OSC Volume D", "OSC Crossfade A/C", "OSC Crossfade B/D", "OSC Feedback", "OSC Fixed Frequency", "FM Drive", "Filter Freq", "Filter Q (Legacy)", "Filter Res", "Filter Morph", "Filter Drive", "Filter Envelope Amount", "Shaper Drive", "LFO Rate", "LFO Amount", "Aux Envelope Amount", "Volume", "Panorama", "Tone", "Time"]},
+   "Pe Amt B": {"shown": ["100 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "LFO On": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "LFO Type": {"shown": ["Sine"], "min": 0.0, "max": 6.0, "quantized": true, "items": ["Sine", "Square", "Triangle", "SwUp", "SwDown", "S&H", "Noise"]},
+   "LFO Range": {"shown": ["Low"], "min": 0.0, "max": 2.0, "quantized": true, "items": ["Low", "High", "Sync"]},
+   "LFO Rate": {"shown": ["100.00"], "min": 0.0, "max": 127.0, "quantized": false},
+   "LFO Sync": {"shown": ["1/16"], "min": 0.0, "max": 14.0, "quantized": false},
+   "LFO R < K": {"shown": ["0.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "LFO Retrigger": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "LFO Amt": {"shown": ["10 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "LFO Amt A": {"shown": ["100 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "LFO Dst B": {"shown": ["Off"], "min": 0.0, "max": 23.0, "quantized": true, "items": ["Off", "OSC Volume A", "OSC Volume B", "OSC Volume C", "OSC Volume D", "OSC Crossfade A/C", "OSC Crossfade B/D", "OSC Feedback", "OSC Fixed Frequency", "FM Drive", "Filter Freq", "Filter Q (Legacy)", "Filter Res", "Filter Morph", "Filter Drive", "Filter Envelope Amount", "Shaper Drive", "LFO Rate", "LFO Amount", "Aux Envelope Amount", "Volume", "Panorama", "Tone", "Time"]},
+   "LFO Amt B": {"shown": ["100 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "LFO < Vel": {"shown": ["0.0 %"], "min": -1.0, "max": 1.0, "quantized": false},
+   "LFO < Pe": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Le Attack": {"shown": ["0.00 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Le Init": {"shown": ["-inf dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Le Decay": {"shown": ["600 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Le Peak": {"shown": ["0.0 dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Le Sustain": {"shown": ["0.0 dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Le Release": {"shown": ["50.0 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Le End": {"shown": ["-inf dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Le Mode": {"shown": ["None"], "min": 0.0, "max": 4.0, "quantized": true, "items": ["None", "Loop", "Beat", "Sync", "Trigger"]},
+   "Le Loop": {"shown": ["100 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Le Retrig": {"shown": ["1/16"], "min": 0.0, "max": 14.0, "quantized": false},
+   "Le R < Vel": {"shown": ["0 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Filter On": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Filter Type": {"shown": ["Lowpass"], "min": 0.0, "max": 4.0, "quantized": true, "items": ["Lowpass", "Highpass", "Bandpass", "Notch", "Morph"]},
+   "Filter Circuit - LP/HP": {"shown": ["Clean", "OSR"], "min": 0.0, "max": 4.0, "quantized": true, "items": ["Clean", "OSR", "MS2", "SMP", "PRD"]},
+   "Filter Circuit - BP/NO/Morph": {"shown": ["Clean"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Clean", "OSR"]},
+   "Filter Slope": {"shown": ["24 dB"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["12 dB", "24 dB"]},
+   "Filter Freq": {"shown": ["12.0 kHz", "600 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Filter Res": {"shown": ["28 %", "30 %"], "min": 0.0, "max": 1.25, "quantized": false},
+   "Filter Morph": {"shown": ["0 lp/bp"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Filter Drive": {"shown": ["0.00 dB"], "min": 0.0, "max": 24.0, "quantized": false},
+   "Filt < Vel": {"shown": ["0 %", "40 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Filt < Key": {"shown": ["100 %"], "min": -200.0, "max": 200.0, "quantized": false},
+   "Fe Amount": {"shown": ["0 %", "40 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Filt < LFO": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Fe Attack": {"shown": ["0.00 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Fe Init": {"shown": ["0.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Fe A Slope": {"shown": ["0.0 %"], "min": -1.0, "max": 1.0, "quantized": false},
+   "Fe Decay": {"shown": ["180 ms", "600 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Fe Peak": {"shown": ["100 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Fe D Slope": {"shown": ["100 %"], "min": -1.0, "max": 1.0, "quantized": false},
+   "Fe Sustain": {"shown": ["0.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Fe Release": {"shown": ["50.0 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Fe End": {"shown": ["0.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Fe R Slope": {"shown": ["100 %"], "min": -1.0, "max": 1.0, "quantized": false},
+   "Fe Mode": {"shown": ["None"], "min": 0.0, "max": 4.0, "quantized": true, "items": ["None", "Loop", "Beat", "Sync", "Trigger"]},
+   "Fe Loop": {"shown": ["100 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Fe Retrig": {"shown": ["1/16"], "min": 0.0, "max": 14.0, "quantized": false},
+   "Fe R < Vel": {"shown": ["0 %"], "min": -100.0, "max": 100.0, "quantized": false},
+   "Shaper Type": {"shown": ["Off", "Soft"], "min": 0.0, "max": 4.0, "quantized": true, "items": ["Off", "Soft", "Hard", "Sine", "4Bit"]},
+   "Shaper Mix": {"shown": ["100 %"], "min": 0.0, "max": 100.0, "quantized": false},
+   "Shaper Drive": {"shown": ["0.00 dB", "4.00 dB"], "min": -12.0, "max": 12.0, "quantized": false}
+  },
+  "names": ["Filter Res (Legacy)", "Filter Type (Legacy)"]
+ },
+ "OriginalSimpler": {
+  "banks": {
+   "Main": ["Filter Freq", "Filter Res", "S Start", "S Length", "Ve Attack", "Ve Release", "Transpose", "Volume"],
+   "Amplitude": ["Ve Attack", "Ve Decay", "Ve Sustain", "Ve Release", "S Start", "S Loop Length", "S Length", "S Loop Fade"],
+   "Filter": ["Fe Attack", "Fe Decay", "Fe Sustain", "Fe Release", "Filter Freq", "Filter Res", "Filt < Vel", "Fe < Env"],
+   "LFO": ["L Attack", "L Rate", "L R < Key", "L Wave", "Vol < LFO", "Filt < LFO", "Pitch < LFO", "Pan < LFO"],
+   "Pitch Modifiers": ["Pe Attack", "Pe Decay", "Pe Sustain", "Pe Release", "Glide Time", "Spread", "Pan", "Volume"]
+  },
+  "read": {
+   "Snap": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Sample Selector": {"shown": ["00"], "min": 0.0, "max": 127.0, "quantized": false},
+   "S Start": {"shown": ["0.00 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "S Length": {"shown": ["100 %", "100.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "S Loop On": {"shown": ["Off"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "S Loop Length": {"shown": ["100 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "S Loop Fade": {"shown": ["0.00 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Spread": {"shown": ["0 %"], "min": 0.0, "max": 100.0, "quantized": false},
+   "Glide Mode": {"shown": ["Off"], "min": 0.0, "max": 2.0, "quantized": true, "items": ["Off", "Portamento", "Glide"]},
+   "Glide Time": {"shown": ["50.0 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Transpose": {"shown": ["+7 st", "0 st"], "min": -48.0, "max": 48.0, "quantized": false},
+   "Detune": {"shown": ["0 ct"], "min": -50.0, "max": 50.0, "quantized": false},
+   "Pitch < LFO": {"shown": ["0.00 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Pe On": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Pe < Env": {"shown": ["0 st"], "min": -48.0, "max": 48.0, "quantized": false},
+   "Pe Attack": {"shown": ["0.00 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Pe Init": {"shown": ["0.0 %"]},
+   "Pe A Slope": {"shown": ["0.0 %"]},
+   "Pe Decay": {"shown": ["600 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Pe Peak": {"shown": ["100 %"]},
+   "Pe D Slope": {"shown": ["100 %"]},
+   "Pe Sustain": {"shown": ["0.0 %"], "min": -1.0, "max": 1.0, "quantized": false},
+   "Pe Release": {"shown": ["50.0 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Pe End": {"shown": ["0.0 %"]},
+   "Pe R Slope": {"shown": ["100 %"]},
+   "Pe Mode": {"shown": ["None"]},
+   "Pe Loop": {"shown": ["100 ms"]},
+   "Pe Retrig": {"shown": ["1/16"]},
+   "Pe R < Vel": {"shown": ["0 %"]},
+   "Volume": {"shown": ["-12.0 dB", "0.00 dB"], "min": -36.0, "max": 36.0, "quantized": false},
+   "Vol < Vel": {"shown": ["0.0 %", "35 %", "60 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Vol < LFO": {"shown": ["0.00 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Pan": {"shown": ["C"], "min": -1.0, "max": 1.0, "quantized": false},
+   "Pan < Rnd": {"shown": ["0.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Pan < LFO": {"shown": ["0.00 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ve Attack": {"shown": ["0.00 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ve Decay": {"shown": ["600 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ve Sustain": {"shown": ["0.0 dB"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ve Release": {"shown": ["50.0 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ve Mode": {"shown": ["None"], "min": 0.0, "max": 4.0, "quantized": true, "items": ["None", "Loop", "Beat", "Sync", "Trigger"]},
+   "Ve Loop": {"shown": ["100 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Ve Retrig": {"shown": ["1/16"], "min": 0.0, "max": 14.0, "quantized": false},
+   "Fade In": {"shown": ["0.10 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Trigger Mode": {"shown": ["Trigger"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Trigger", "Gate"]},
+   "Fade Out": {"shown": ["0.10 ms", "10.00 ms", "25.0 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "F On": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Filter Type": {"shown": ["Lowpass"], "min": 0.0, "max": 4.0, "quantized": true, "items": ["Lowpass", "Highpass", "Bandpass", "Notch", "Morph"]},
+   "Filter Circuit - LP/HP": {"shown": ["Clean"], "min": 0.0, "max": 4.0, "quantized": true, "items": ["Clean", "OSR", "MS2", "SMP", "PRD"]},
+   "Filter Circuit - BP/NO/Morph": {"shown": ["Clean"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Clean", "OSR"]},
+   "Filter Slope": {"shown": ["24 dB"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["12 dB", "24 dB"]},
+   "Filter Freq": {"shown": ["22.0 kHz", "600 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Filter Res": {"shown": ["0.0 %", "25 %"], "min": 0.0, "max": 1.25, "quantized": false},
+   "Filter Morph": {"shown": ["0 lp/bp"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Filter Drive": {"shown": ["0.00 dB"], "min": 0.0, "max": 24.0, "quantized": false},
+   "Fe On": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "Fe < Env": {"shown": ["0"], "min": -72.0, "max": 72.0, "quantized": false},
+   "Fe Attack": {"shown": ["0.00 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Fe Init": {"shown": ["0.0 %"]},
+   "Fe A Slope": {"shown": ["0.0 %"]},
+   "Fe Decay": {"shown": ["150 ms", "600 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Fe Peak": {"shown": ["100 %"]},
+   "Fe D Slope": {"shown": ["100 %"]},
+   "Fe Sustain": {"shown": ["0.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Fe Release": {"shown": ["50.0 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Fe End": {"shown": ["0.0 %"]},
+   "Fe R Slope": {"shown": ["100 %"]},
+   "Fe Mode": {"shown": ["None"]},
+   "Fe Loop": {"shown": ["100 ms"]},
+   "Fe Retrig": {"shown": ["1/16"]},
+   "Fe R < Vel": {"shown": ["0 %"]},
+   "Filt < Key": {"shown": ["100 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Filt < Vel": {"shown": ["0.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "Filt < LFO": {"shown": ["0.00"], "min": 0.0, "max": 24.0, "quantized": false},
+   "L On": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "L Wave": {"shown": ["Sine"], "min": 0.0, "max": 5.0, "quantized": true, "items": ["Sine", "Square", "Triangle", "Saw Down", "Saw Up", "Random"]},
+   "L Sync": {"shown": ["Free"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Free", "Sync"]},
+   "L Rate": {"shown": ["1.00 Hz"], "min": 0.0, "max": 1.0, "quantized": false},
+   "L Sync Rate": {"shown": ["1/16"], "min": 0.0, "max": 21.0, "quantized": false},
+   "L R < Key": {"shown": ["0.0 %"], "min": 0.0, "max": 1.0, "quantized": false},
+   "L Attack": {"shown": ["0.10 ms"], "min": 0.0, "max": 1.0, "quantized": false},
+   "L Retrig": {"shown": ["On"], "min": 0.0, "max": 1.0, "quantized": true, "items": ["Off", "On"]},
+   "L Offset": {"shown": ["0.00°"], "min": 0.0, "max": 360.0, "quantized": false}
+  },
+  "names": ["Division", "End", "Env. Type", "Envelope", "Envelope Complex Pro", "Filter Res (Legacy)", "Filter Type (Legacy)", "Flux", "Formants", "Gain", "Grain Size Texture", "Grain Size Tones", "Loop Mode", "Mode", "Multi Sample", "Nudge", "Pad Slicing", "Playback", "Preserve", "Regions", "Sensitivity", "Slice Style", "Slice by", "Start", "Voices", "Warp", "Warp Mode"]
+ },
+ "Overdrive": {
+  "banks": {
+   "Main": ["Filter Freq", "Filter Width", "Drive", "Tone", "Preserve Dynamics", "Dry/Wet"]
+  },
+  "read": {
+   "Filter Freq": {"shown": ["1.25 kHz"]},
+   "Filter Width": {"shown": ["6.50"]},
+   "Drive": {"shown": ["50 %"]},
+   "Dry/Wet": {"shown": ["20 %"]},
+   "Tone": {"shown": ["50 %"]},
+   "Preserve Dynamics": {"shown": ["50 %"]}
+  }
+ },
+ "Pedal": {
+  "banks": {
+   "Global": ["Type", "Drive", "Output", "Bass", "Mid", "Treble", "Sub", "Dry/Wet"],
+   "EQ": ["Bass", "Mid", "Treble", "Mid Freq"]
+  }
+ },
+ "Phaser": {
+  "banks": {
+   "Main": ["Poles", "Frequency", "Feedback", "Env. Modulation", "LFO Amount", "LFO Sync", "LFO Frequency", "Dry/Wet"],
+   "Envelope": ["Poles", "Type", "Color", "Frequency", "Feedback", "Env. Modulation", "Env. Attack", "Env. Release"],
+   "LFO": ["LFO Amount", "LFO Waveform", "LFO Sync", "LFO Frequency", "LFO Stereo Mode", "LFO Width (Random)"]
+  },
+  "names": ["LFO Offset", "LFO Phase", "LFO Spin", "LFO Sync Rate"]
+ },
+ "PhaserNew": {
+  "banks": {
+   "Main": ["Mode", "LFO 1 Synced", "LFO Amount", "Feedback", "Notches", "Warmth", "Output", "Dry/Wet"],
+   "Details": ["Mode", "LFO 1 Synced", "LFO Amount", "Feedback", "Notches", "FB Invert", "Output", "Dry/Wet"],
+   "LFO2": ["LFO Blend", "LFO Wave", "LFO Morph", "LFO Stereo Mode", "LFO Spin", "LFO 2 Sync", "LFO 2 Synced", "Dry/Wet"],
+   "LFO2 Env": ["LFO Blend", "Env Enabled", "Env Amount", "Env Attack", "Env Release", "Safe Freq", "Output", "Dry/Wet"]
+  },
+  "names": ["Doubler Time", "Flanger Time", "LFO 1 Freq", "LFO 1 Sync", "LFO 2 Freq", "LFO Phase"]
+ },
+ "ProxyAudioEffectDevice": {
+  "banks": {
+   "Main": ["Input Gain", "Output Gain", "Dry/Wet"]
+  }
+ },
+ "Redux": {
+  "banks": {
+   "Main": ["Bit On", "Bit Depth", "Sample Mode", "Sample Hard"]
+  },
+  "names": ["Sample Soft"]
+ },
+ "Redux2": {
+  "banks": {
+   "Main": ["Sample Rate", "Jitter", "Bit Depth", "Quantizer Shape", "DC Shift", "Pre-Filter On", "Post-Filter", "Dry/Wet"]
+  },
+  "names": ["Post-Filter On"]
+ },
+ "Resonator": {
+  "banks": {
+   "Main": ["Frequency", "Decay", "Color", "I Gain", "II Gain", "III Gain", "Width", "Dry/Wet"],
+   "Global": ["Mode", "Decay", "Const", "Color", "Width", "Output", "Dry/Wet"],
+   "Filter": ["Filter On", "Frequency", "Filter Type"],
+   "Mode I & II": ["I On", "I Note", "I Tune", "I Gain", "II On", "II Pitch", "II Tune", "II Gain"],
+   "Mode III & IV": ["III On", "III Pitch", "III Tune", "III Gain", "IV On", "IV Pitch", "IV Tune", "IV Gain"],
+   "Mode V": ["V On", "V Pitch", "V Tune", "V Gain"],
+   "Mix": ["I Gain", "II Gain", "III Gain", "IV Gain", "V Gain"],
+   "Pitch": ["I Note", "II Pitch", "III Pitch", "IV Pitch", "V Pitch"]
+  }
+ },
+ "Reverb": {
+  "banks": {
+   "Main": ["Predelay", "Input Freq", "Chorus Amount", "Stereo Image", "Room Size", "Decay Time", "Diffuse Level", "Dry/Wet"],
+   "Global": ["Chorus On", "Chorus Rate", "Chorus Amount", "Density", "Freeze On", "Flat On", "Reflect Level", "Diffuse Level"],
+   "Diffusion Network": ["Diff. Hi On", "Diff. Hi Freq", "HiShelf Gain", "Diff. Lo On", "Diff. Lo Freq", "LowShelf Gain", "Diffusion", "Scale"],
+   "Input/Reflections": ["In Lo Cut On", "In Hi Cut On", "Input Freq", "Input Width", "ER Spin On", "ER Spin Rate", "ER Spin Amount", "ER Shape"]
+  },
+  "read": {
+   "Predelay": {"shown": ["90.0 ms"]},
+   "In Lo Cut On": {"shown": ["On"]},
+   "In Hi Cut On": {"shown": ["On"]},
+   "Input Freq": {"shown": ["10.0 kHz"]},
+   "Input Width": {"shown": ["8.11 "]},
+   "ER Spin On": {"shown": ["On"]},
+   "ER Spin Rate": {"shown": ["0.35 Hz"]},
+   "ER Spin Amount": {"shown": ["19.52 "]},
+   "ER Shape": {"shown": ["0.63 "]},
+   "Diff. Hi On": {"shown": ["On"]},
+   "Diff. Hi Type": {"shown": ["Shelf"]},
+   "Diff. Hi Freq": {"shown": ["6.59 kHz"]},
+   "HiShelf Gain": {"shown": ["0.48 "]},
+   "Diff. Lo On": {"shown": ["On"]},
+   "Diff. Lo Freq": {"shown": ["341 Hz"]},
+   "LowShelf Gain": {"shown": ["0.65 "]},
+   "Chorus On": {"shown": ["On"]},
+   "Chorus Rate": {"shown": ["1.75 Hz"]},
+   "Chorus Amount": {"shown": ["0.07 "]},
+   "Decay Time": {"shown": ["2.50 s"]},
+   "Diffusion": {"shown": ["60 %"]},
+   "Scale": {"shown": ["58 %"]},
+   "Freeze On": {"shown": ["Off"]},
+   "Flat On": {"shown": ["Off"]},
+   "Cut On": {"shown": ["Off"]},
+   "Room Size": {"shown": ["500.00 "]},
+   "Size Smoothing": {"shown": ["Fast"]},
+   "Stereo Image": {"shown": ["82.20 "]},
+   "Density": {"shown": ["Low"]},
+   "Reflect Level": {"shown": ["4.7 dB"]},
+   "Diffuse Level": {"shown": ["2.0 dB"]},
+   "Dry/Wet": {"shown": ["17 %"]}
+  }
+ },
+ "Roar": {
+  "banks": {
+   "Main": ["Drive", "Shaper 1 Type", "Shaper 1 Amt", "Shaper 1 Bias", "Flt 1 Freq", "Comp Amt", "Output", "Dry/Wet"]
+  },
+  "names": ["Routing"]
+ },
+ "Saturator": {
+  "banks": {
+   "Main": ["Drive", "Type", "Color On", "Color Amt Low", "Color Freq", "Color Width", "Color Amt Hi", "Output"],
+   "Waveshaper": ["Type", "WS Drive", "WS Curve", "WS Depth", "WS Linearity", "WS Damp", "WS Period", "Dry/Wet"],
+   "Output": ["Post Clip Mode", "Output", "Dry/Wet"]
+  },
+  "read": {
+   "Drive": {"shown": ["-22 dB", "0.0 dB", "8.0 dB"]},
+   "Pre Dc Filter": {"shown": ["Off"]},
+   "Type": {"shown": ["Analog Clip", "Medium Curve", "Sinoid Fold"]},
+   "Color On": {"shown": ["On"]},
+   "Color Amt Low": {"shown": ["-30 %", "0.0 %", "30 %"]},
+   "Color Freq": {"shown": ["1.00 kHz", "284 Hz"]},
+   "Color Width": {"shown": ["30 %"]},
+   "Color Amt Hi": {"shown": ["-20 %", "-30 %", "0.0 %"]},
+   "Post Clip Mode": {"shown": ["No Clip", "Soft Clip"]},
+   "Output": {"shown": ["-5.5 dB", "0.0 dB"]},
+   "Dry/Wet": {"shown": ["0.0 %", "100 %", "15 %"]},
+   "Threshold": {"shown": ["-50 dB"]},
+   "WS Drive": {"shown": ["100 %"]},
+   "WS Linearity": {"shown": ["50 %"]},
+   "WS Curve": {"shown": ["5.0 %"]},
+   "WS Damp": {"shown": ["0.0 %"]},
+   "WS Period": {"shown": ["0.0 %"]},
+   "WS Depth": {"shown": ["0.0 %"]}
+  }
+ },
+ "Shifter": {
+  "banks": {
+   "Main": ["Mode", "Pitch Coarse", "Pitch Fine", "LFO Wave", "LFO Sync", "LFO Synced", "LFO Amt St", "Dry/Wet"]
+  },
+  "names": ["FShift Coarse", "LFO Amt Hz", "LFO Freq", "Mod Fine", "RM Coarse", "Wide"]
+ },
+ "Spectral": {
+  "banks": {
+   "Main": ["Frozen", "Delay Time", "Delay Feedback", "Delay Frequency Shift", "Delay Tilt", "Delay Spray", "Delay Mask", "Dry Wet"]
+  },
+  "names": ["Delay 16th", "Delay Mode", "Delay Synced"]
+ },
+ "StereoGain": {
+  "banks": {
+   "Utility": ["Left Inv", "Right Inv", "Channel Mode", "Stereo Width", "Mono", "Balance", "Output", "Mute"],
+   "Low Freq": ["Bass Mono", "Bass Freq", "DC Filter"]
+  },
+  "read": {
+   "Left Inv": {"shown": ["Off"]},
+   "Right Inv": {"shown": ["Off"]},
+   "Channel Mode": {"shown": ["Stereo"]},
+   "Stereo Width": {"shown": ["100 %", "36 %", "55 %"]},
+   "Mono": {"shown": ["Off"]},
+   "Bass Mono": {"shown": ["Off", "On"]},
+   "Bass Freq": {"shown": ["120 Hz", "125 Hz", "126 Hz"]},
+   "Balance": {"shown": ["C"]},
+   "Output": {"shown": ["-18.0 dB", "0.00 dB"]},
+   "Mute": {"shown": ["Off"]},
+   "DC Filter": {"shown": ["Off", "On"]}
+  },
+  "names": ["Gain (Legacy)", "Mid/Side Balance"]
+ },
+ "StringStudio": {
+  "banks": {
+   "Main": ["Filter Freq", "Filter Reso", "Filter Type", "Exciter Type", "E Pos", "String Decay", "Str Damping", "Volume"],
+   "Exciter and String": ["Exciter Type", "String Decay", "Str Inharmon", "Str Damping", "Exc ForceMassProt", "Exc FricStiff", "Exc Velocity", "E Pos"],
+   "Damper": ["Damper On", "Damper Mass", "D Stiffness", "D Velocity", "Damp Pos", "D Damping", "D Pos < Vel", "D Pos Abs"],
+   "Termination and Pickup": ["Term On/Off", "Term Mass", "Term Fng Stiff", "Term Fret Stiff", "Pickup On/Off", "Pickup Pos", "T Mass < Vel", "T Mass < Key"],
+   "Body": ["Body On/Off", "Body Type", "Body Size", "Body Decay", "Body Low-Cut", "Body High-Cut", "Body Mix", "Volume"],
+   "Vibrato": ["Vibrato On/Off", "Vib Delay", "Vib Fade-In", "Vib Speed", "Vib Amount", "Vib < ModWh", "Vib Error", "Volume"],
+   "Filter": ["Filter On/Off", "Filter Type", "Filter Freq", "Filter Reso", "Freq < Env", "Freq < LFO", "Reso < Env", "Reso < LFO"],
+   "Envelope and LFO": ["FEG On/Off", "FEG Attack", "FEG Decay", "FEG Sustain", "FEG Release", "LFO On/Off", "LFO Shape", "LFO SyncRate"],
+   "Global": ["Unison On/Off", "Uni Detune", "Porta On/Off", "Porta Time", "Voices", "Octave", "Semitone", "Volume"]
+  },
+  "names": ["D Mass < Key", "D Pos < Key", "D Stiff < Key", "D Velo < Key", "Damper Gated", "E Pos < Key", "E Pos < Vel", "E Pos Abs", "Error", "Exc ForceMassProt < Key", "Exc ForceMassProt < Vel", "Exc FricStiff < Key", "Exc FricStiff < Vel", "Exc On/Off", "Exc Vel < Key", "Exc Vel < Vel", "FEG < Vel", "FEG Att < Vel", "Fine Tune", "Key Priority", "LFO Delay", "LFO Fade In", "LFO Speed", "LFO Sync On", "Note PB Range", "PB Range", "Porta Legato", "Porta Prop", "Press Amt A", "Press Amt B", "Press Dest A", "Press Dest B", "S Damp < Key", "S Decay < Key", "S Decay Ratio", "Slide Amt A", "Slide Amt B", "Slide Dest A", "Slide Dest B", "Stretch", "Uni Delay", "Unison Voices"]
+ },
+ "Transmute": {
+  "banks": {
+   "Main": ["Transpose", "Hz/Note Mode", "Decay", "Stretch", "Shift", "Unison", "Send Gain", "Dry Wet"]
+  },
+  "names": ["Freq. Hz", "Note", "Pitch Mode"]
+ },
+ "Tube": {
+  "banks": {
+   "Character": ["Drive", "Tube Type", "Bias", "Tone", "Attack", "Release", "Envelope", "Dry/Wet"],
+   "Output": ["Output", "Dry/Wet"]
+  }
+ },
+ "UltraAnalog": {
+  "banks": {
+   "Main": ["F1 Freq", "F1 Resonance", "OSC1 Shape", "OSC1 Octave", "OSC2 Shape", "OSC2 Octave", "OSC2 Detune", "Volume"],
+   "Oscillators": ["OSC1 Level", "OSC1 Octave", "OSC1 Semi", "OSC1 Shape", "OSC2 Level", "OSC2 Octave", "OSC2 Semi", "OSC2 Shape"],
+   "Filters": ["OSC1 Balance", "F1 Freq", "F1 Resonance", "F1 Type", "OSC2 Balance", "F2 Freq", "F2 Resonance", "F2 Type"],
+   "Filter Envelopes": ["FEG1 Attack", "FEG1 Decay", "FEG1 Sustain", "FEG1 Rel", "FEG2 Attack", "FEG2 Decay", "FEG2 Sustain", "FEG2 Rel"],
+   "Filter Modulation": ["F1 On/Off", "F1 Freq < LFO", "F1 Freq < Env", "F1 Res < LFO", "F2 On/Off", "F2 Freq < LFO", "F2 Freq < Env", "F2 Res < LFO"],
+   "Volume Envelopes": ["AEG1 Attack", "AEG1 Decay", "AEG1 Sustain", "AEG1 Rel", "AEG2 Attack", "AEG2 Decay", "AEG2 Sustain", "AEG2 Rel"],
+   "Mix": ["AMP1 Level", "AMP1 Pan", "LFO1 Shape", "LFO1 Speed", "AMP2 Level", "AMP2 Pan", "LFO2 Shape", "LFO2 Speed"],
+   "Output": ["Volume", "Noise On/Off", "Noise Level", "Noise Color", "Unison On/Off", "Unison Detune", "Vib On/Off", "Vib Amount"]
+  },
+  "names": ["AEG1 < Vel", "AEG1 A < Vel", "AEG1 S Time", "AEG2 < Vel", "AEG2 A < Vel", "AEG2 S Time", "AMP1 < LFO", "AMP1 On/Off", "AMP2 < LFO", "AMP2 On/Off", "FEG1 < Vel", "FEG1 A < Vel", "FEG1 S Time", "FEG2 < Vel", "FEG2 A < Vel", "FEG2 S Time", "Glide Legato", "Glide Mode", "Glide On/Off", "Glide Time", "Key Error", "Key Stretch", "LFO1 Delay", "LFO1 Fade In", "LFO1 On/Off", "LFO1 PW", "LFO1 Phase", "LFO1 SncRate", "LFO1 Sync", "LFO2 Delay", "LFO2 Fade In", "LFO2 On/Off", "LFO2 PW", "LFO2 Phase", "LFO2 SncRate", "LFO2 Sync", "Noise Balance", "O1 Keytrack", "O1 PW < LFO", "O1 Sub/Sync", "O2 Keytrack", "O2 PW < LFO", "O2 Sub/Sync", "OSC1 < LFO", "OSC1 Detune", "OSC1 Mode", "OSC1 On/Off", "OSC1 PW", "OSC2 < LFO", "OSC2 Mode", "OSC2 On/Off", "OSC2 PW", "PB Range", "PEG1 Amount", "PEG1 Time", "PEG2 Amount", "PEG2 Time", "Unison Delay", "Vib < ModWh", "Vib Delay", "Vib Error", "Vib Fade-In", "Vib Speed", "Voices"]
+ },
+ "Vinyl": {
+  "banks": {
+   "Global": ["Tracing On", "Tracing Drive", "Tracing Freq.", "Tracing Width", "Pinch On", "Global Drive", "Crackle Density", "Crackle Volume"],
+   "Pinch": ["Pinch On", "Pinch Soft On", "Pinch Mono On", "Pinch Width", "Pinch Drive", "Pinch Freq.", "Crackle Density", "Crackle Volume"]
+  }
+ },
+ "Vocoder": {
+  "banks": {
+   "Main": ["Formant Shift", "Attack Time", "Release Time", "Unvoiced Level", "Gate Threshold", "Filter Width", "Envelope Depth", "Dry/Wet"],
+   "Carrier": ["Noise Rate", "Noise Crackle", "Upper Pitch Detection", "Lower Pitch Detection", "Oscillator Pitch", "Oscillator Waveform"],
+   "Global": ["Formant Shift", "Attack Time", "Release Time", "Mono/Stereo", "Output", "Gate Threshold", "Envelope Depth", "Dry/Wet"],
+   "Filters/Voicing": ["Filter Width", "Upper Filter Band", "Lower Filter Band", "Precise/Retro", "Unvoiced Level", "Unvoiced Sensitivity", "Unvoiced Speed", "Enhance"]
+  },
+  "names": ["Ext. In Gain"]
+ }
+}

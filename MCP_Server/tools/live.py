@@ -36,6 +36,8 @@ INSTRUCTIONS = """Ableton Live, the set that is open right now. Conventions ever
 - Start with live_overview to know the set (its "audit" lines say what will trip the work up; live_audit adds the sidechain map;
   its "heard" line says what reaches the master at the playhead, live_heard for any bars or a scene, before any A/B or take),
   live_track to see one track's devices and settings. Use live_lom only for what no other tool covers.
+- Before setting up a stock device (Simpler, Arpeggiator, Auto Filter, Echo …), live_device_guide gives its controls by
+  name, starting values by role and its traps.
 """
 
 Format = Literal["concise", "detailed"]
@@ -404,6 +406,27 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         Example:
           live_save()   -> {"saved": ".../2026-11-28 — Stank Face.als", "at": "13:37:02"}"""
         return out(run(live.save))
+
+    @mcp.tool(annotations=_read("How to use a stock device"))
+    def live_device_guide(ctx: Context, device: str | None = None, role: str | None = None) -> str:
+        """How to use one of Live's stock devices: what it is for, every control by the name live_set takes, starting
+        values by role, pro settings seen in producers' sessions, and the traps. Read it before setting up a device
+        you have not used in this set. role (stab, pad, chord-chop, arp, lead, bass-top, dub-throw, texture, build,
+        drums, vocal, bus, master) returns just that recipe and the device's pitfalls. No device lists the devices
+        covered, with the roles each has. Reads docs/devices/ in the MCP server; Live is not touched.
+
+        Examples:
+          live_device_guide()                              -> [{"device": "Arpeggiator", "class": "MidiArpeggiator", ...}, ...]
+          live_device_guide("Arpeggiator", role="arp")     -> the arp recipe: "Synced Rate": "1/16", "Gate": "60 %", ...
+          live_device_guide("Simpler")                     -> the whole Simpler guide
+        """
+        from MCP_Server import device_guide as G
+
+        if device is None:
+            if role:
+                raise ToolError("name a device for role='%s'; live_device_guide() lists them" % role)
+            return out(run(G.covered))
+        return run(lambda: G.guide(device, role))
 
     @mcp.tool(annotations=_write("Create, duplicate, delete or rename tracks", destructive=True, idempotent=False))
     def live_tracks(ctx: Context, action: Literal["create", "duplicate", "delete", "rename"], track: str | None = None,

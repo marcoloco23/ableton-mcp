@@ -67,3 +67,39 @@ def test_pan_and_the_ends_of_a_range_are_hit_exactly():
     assert params.resolve_value(pan, "50R") == 1.0
     fader = Param("Volume", lambda v: "-inf dB" if v <= 0 else "%.1f dB" % (20 * math.log10(v / 0.5)))
     assert params.resolve_value(fader, "-inf dB") == 0.0
+
+
+# Arpeggiator as Live 12 reads (29.11.2026): Synced Rate raw 0..13, not quantized, raw 0 shows "1/128"; Ret. Interval
+# raw 0..14, not quantized, raw 6 shows "3/4". The order of the other steps is the manual's (only the ends were read).
+RATES = ["1/128", "1/96", "1/64", "1/48", "1/32", "1/24", "1/16", "1/12", "1/8", "1/6", "1/4", "1/3", "1/2", "1"]
+INTERVALS = ["1/16", "1/8", "1/4", "1/2", "1/3", "2/3", "3/4", "1", "9/8", "5/4", "3/2", "2", "4", "8", "16"]
+
+
+def stepped(name, labels):
+    return Param(name, lambda v: labels[int(round(v))], hi=float(len(labels) - 1))
+
+
+@pytest.mark.parametrize("labels, text", [(RATES, "1/16"), (RATES, "1/128"), (RATES, "1"), (INTERVALS, "2"),
+                                          (INTERVALS, "3/4"), (INTERVALS, "9/8")])
+def test_a_stepped_menu_live_does_not_call_quantized_is_set_by_its_text(labels, text):
+    p = stepped("Synced Rate", labels)
+    assert params.resolve_value(p, text) == float(labels.index(text))
+    assert params.resolve_clamped(p, text) == (float(labels.index(text)), None)
+
+
+def test_shown_text_matches_ignoring_spaces_and_case():
+    lfo16 = Param("LFO 16th", lambda v: "%d  / 16" % round(v), lo=1.0, hi=64.0)  # Auto Filter shows "16  / 16"
+    assert params.resolve_value(lfo16, "8 / 16") == 8.0
+    slope = Param("Filter Slope", None, quantized=True, items=["12dB", "24dB"], hi=1.0)
+    assert params.resolve_value(slope, "24 dB") == 1.0
+
+
+def test_a_continuous_parameter_still_searches_between_steps():
+    width = Param("Filter Width", lambda v: "%.2f " % (0.08 + v * 2.48))  # Erosion: raw 0..1, shown with a space
+    raw = params.resolve_value(width, "0.30")
+    assert width.show(raw).strip() == "0.30"
+
+
+def test_a_fraction_that_is_no_step_is_refused_with_the_steps():
+    with pytest.raises(ValueError, match=r"not one of its steps \['1/128'"):
+        params.resolve_value(stepped("Synced Rate", RATES), "1/7")

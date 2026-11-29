@@ -1412,10 +1412,17 @@ def _simpler_region(song, p, ctrl):
         params.find_parameter(dev, "S Start").value = params.find_parameter(dev, "S Start").min
         params.find_parameter(dev, "S Length").value = params.find_parameter(dev, "S Length").max
         last = int(sample.length) - 1
-        if "start_ms" in p:
-            sample.start_marker = max(0, min(last, int(sr * p["start_ms"] / 1000.0)))
-        if "end_ms" in p:
-            sample.end_marker = max(sample.start_marker + 1, min(last, int(sr * p["end_ms"] / 1000.0)))
+        start = max(0, min(last, int(sr * p["start_ms"] / 1000.0))) if "start_ms" in p else sample.start_marker
+        end = max(start + 1, min(last, int(sr * p["end_ms"] / 1000.0))) if "end_ms" in p else sample.end_marker
+        # Live refuses a start at or past the end marker (and an end at or before the start), so the markers move in
+        # the order that never crosses: the end first when the region moves past the old end. 29.11.2026: moving a
+        # region later failed with "Cannot set start marker to the same position as the end marker or behind it".
+        if start >= sample.end_marker:
+            sample.end_marker = end
+            sample.start_marker = start
+        else:
+            sample.start_marker = start
+            sample.end_marker = end
     for key, name in (("fade_in", "Fade In"), ("fade_out", "Fade Out"), ("trigger", "Trigger Mode")):
         if key in p:
             param = params.find_parameter(dev, name)
@@ -1643,6 +1650,8 @@ _SERVER_ONLY = {
                        "MCP_Server.saved_set.lanes from Python",
     "live_memory": "live_memory reads Live's memory from macOS in the MCP server, not in Live: call the MCP tool, or "
                    "MCP_Server.live_memory from Python",
+    "live_device_guide": "live_device_guide reads docs/devices/ in the MCP server, not in Live: call the MCP tool, or "
+                         "MCP_Server.device_guide from Python",
 }
 
 
