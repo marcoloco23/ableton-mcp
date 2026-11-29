@@ -416,3 +416,46 @@ def test_set_puts_every_clip_back_when_live_refuses_one(song):
     with pytest.raises(RuntimeError, match="'vox 2' on 'VOX' refused legato: no legato here. Every clip has its old"):
         run(live.clips, song, action="set", track="VOX", bars="97-110", clip={"pitch": 3, "legato": True})
     assert [c.pitch_coarse for c in t.arrangement_clips] == [0, 0]
+
+
+# --- W1.12 live_focus and selection hygiene ------------------------------------------------------
+
+def test_focus_names_what_marc_is_on_as_targets(song):
+    v = song.view
+    rack = song.tracks[2].devices[0]
+    v.selected_track, v.selected_device = song.tracks[2], rack.chains[0].devices[0]
+    v.selected_parameter = rack.chains[0].devices[0].parameters[1]
+    v.selected_scene, v.detail_clip = song.scenes[1], song.tracks[1].arrangement_clips[0]
+    assert run(live.focus, song) == {
+        "track": "DRUMS", "device": "DRUMS / Drum Rack / Kick / Simpler",
+        "parameter": "DRUMS / Drum Rack / Kick / Simpler / Decay = 0.00",
+        "scene": {"scene": 2, "name": "Groove"},
+        "detail_clip": {"track": "SERUM BASS", "name": "Bass A", "bars": "49-52"}}
+    tg = lom.target(song, run(live.focus, song)["parameter"].split(" = ")[0])
+    assert tg.param is v.selected_parameter
+
+
+def test_focus_on_mixer_controls_duplicate_names_and_session_clips(song):
+    v = song.view
+    v.selected_track = song.tracks[5]                       # the second of two tracks named Drums
+    v.selected_parameter = song.tracks[0].mixer_device.sends[1]
+    song.tracks[5].clip_slots[0] = Slot(Clip("loop", 0.0, 16.0))
+    v.detail_clip = song.tracks[5].clip_slots[0].clip
+    f = run(live.focus, song)
+    assert f["track"] == "Drums#2" and f["parameter"] == "BASS MID / send B-Delay = -inf dB"
+    assert f["detail_clip"] == {"track": "Drums#2", "name": "loop", "scene": 1}
+    assert lom.target(song, "Drums#2").track is song.tracks[5]
+    assert run(live.focus, demo_song()) == {}
+
+
+def test_load_puts_marcs_selection_back(song):
+    import types
+    item = types.SimpleNamespace(name="Utility", children=[], is_loadable=True, is_folder=False)
+    browser = types.SimpleNamespace(audio_effects=types.SimpleNamespace(children=[item]),
+                                    load_item=lambda it: song.view.selected_track.devices.append(Device("Utility")))
+    ctrl = types.SimpleNamespace(application=lambda: types.SimpleNamespace(browser=browser))
+    mine = song.tracks[0].devices[0]
+    song.view.selected_track, song.view.selected_device = song.tracks[0], mine
+    r = live.load(song, {"track": "SERUM BASS", "item": "Utility"}, ctrl)
+    assert r["devices"][-1] == "Utility" and "selection" not in r
+    assert song.view.selected_track is song.tracks[0] and song.view.selected_device is mine

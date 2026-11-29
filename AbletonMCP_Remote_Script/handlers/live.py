@@ -1964,17 +1964,128 @@ def warp(song, p, ctrl):
 def load(song, p, ctrl):
     """Load a device, plugin, preset or sample onto a track, at the end of its chain: Live inserts
     after the selected device, so the last device is selected first. With scene or bar, item is an
-    audio file and becomes a new clip there (see _load_audio)."""
+    audio file and becomes a new clip there (see _load_audio). The selected track and device are put
+    back afterwards: a load must not move Marc's view (W1.12)."""
     t = lom.track(song, p["track"])
     if p.get("scene") is not None or p.get("bar") is not None:
         return _load_audio(song, t, p)
     it = _browser_item(ctrl, p["item"])
+    was_track = getattr(song.view, "selected_track", None)
+    was_device = _selected_device(song, was_track)
     select_track(song, t)
     devices = list(t.devices)
     if devices:
         song.view.select_device(devices[-1])
     ctrl.application().browser.load_item(it)
-    return {"track": t.name, "loaded": str(it.name), "devices": [d.name for d in t.devices]}
+    out = {"track": t.name, "loaded": str(it.name), "devices": [d.name for d in t.devices]}
+    if was_track is not None:
+        try:
+            song.view.selected_track = was_track
+            if was_device is not None:
+                song.view.select_device(was_device)
+        except Exception as e:
+            out["selection"] = "could not put the selection back on '%s': %s" % (lom.label(was_track), e)
+    return out
+
+
+# --- focus: what Marc is on, as targets the other tools take (W1.12) ----------------------------
+#
+# "This clip", "the knob I'm on": Song.View holds the selected track, scene, parameter and the clip in Detail
+# View (https://docs.cycling74.com/apiref/lom/song_view/), each track's view its selected device. Each comes back
+# as the text the other tools take, so no round trip goes to finding it.
+
+def _selected_device(song, t):
+    view = getattr(t, "view", None) if t is not None else None
+    if view is not None and hasattr(view, "selected_device"):
+        return view.selected_device
+    return getattr(song.view, "selected_device", None)
+
+
+def _unique(items, item):
+    """The name that addresses item among items: 'HOOK', or 'HOOK#2' when several share it."""
+    items, name = list(items), lom.label(item)
+    same = [x for x in items if lom.label(x) == name]
+    return name if len(same) < 2 else "%s#%d" % (name, next(k for k, x in enumerate(same) if x == item) + 1)
+
+
+def _track_text(song, t):
+    if t == song.master_track:
+        return "Master"
+    return _unique(list(song.tracks) + list(song.return_tracks), t)
+
+
+def _device_text(devices, dev):
+    """['Drum Rack', 'Kick', 'Simpler'] down to dev, or None when it is not under devices."""
+    devices = list(devices)
+    for d in devices:
+        if d == dev:
+            return [_unique(devices, d)]
+        if getattr(d, "can_have_chains", False):
+            for c in d.chains:
+                below = _device_text(c.devices, dev)
+                if below:
+                    return [_unique(devices, d), _unique(d.chains, c)] + below
+    return None
+
+
+def _param_text(song, t, prm):
+    md = t.mixer_device
+    if prm == md.volume:
+        return "volume"
+    if prm == md.panning:
+        return "pan"
+    for r, snd in zip(song.return_tracks, md.sends):
+        if prm == snd:
+            return "send " + r.name
+    for d in _all_devices(t.devices):
+        params_ = list(d.parameters)
+        for x in params_:
+            if x == prm:
+                return " / ".join(_device_text(t.devices, d) + [_unique(params_, x)])
+    return None
+
+
+def focus(song, p, ctrl):
+    """What Marc is on: the selected track, device, parameter (with its shown value), scene and the clip in
+    Detail View, each as a target the other live_* tools take. Missing pieces are left out. Read-only."""
+    view, out = song.view, {}
+    t = getattr(view, "selected_track", None)
+    if t is not None:
+        out["track"] = _track_text(song, t)
+        dev = _selected_device(song, t)
+        path = _device_text(t.devices, dev) if dev is not None else None
+        if path:
+            out["device"] = " / ".join([out["track"]] + path)
+    prm = getattr(view, "selected_parameter", None)
+    if prm is not None:
+        every = ([t] if t is not None else []) + list(song.tracks) + list(song.return_tracks) + [song.master_track]
+        for u in every:
+            text = _param_text(song, u, prm)
+            if text:
+                out["parameter"] = "%s / %s = %s" % (_track_text(song, u), text, lom.shown(prm))
+                break
+    sc = getattr(view, "selected_scene", None)
+    if sc is not None:
+        scenes = list(song.scenes)
+        k = next((i for i, x in enumerate(scenes) if x == sc), None)
+        if k is not None:
+            out["scene"] = {"scene": k + 1, "name": sc.name}
+    clip = getattr(view, "detail_clip", None)
+    if clip is not None:
+        out["detail_clip"] = _find_clip(song, clip)
+    return out
+
+
+def _find_clip(song, clip):
+    """Where a clip is: {track, name, bars} on the arrangement, {track, name, scene} in a session slot."""
+    for u in song.tracks:
+        for c in _clips(u):
+            if c == clip:
+                return {"track": _track_text(song, u), "name": c.name, "bars": lom.bars_text(song, c.start_time, c.end_time)}
+        for k, slot in enumerate(u.clip_slots):
+            if slot.has_clip and slot.clip == clip:
+                return {"track": _track_text(song, u), "name": clip.name, "scene": k + 1}
+    return {"name": str(getattr(clip, "name", "")), "where": "not found on any track"}
 
 
 # --- meters: levels while the set plays, sampled inside Live -------------------------------------

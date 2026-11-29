@@ -1227,6 +1227,10 @@ def _get_registry():
             "handler": live.handback,
             "modifying": True,
         },
+        "live_focus": {
+            "handler": live.focus,
+            "modifying": True,  # reads Live: the main thread
+        },
         "live_load": {
             "handler": live.load,
             "modifying": True,

@@ -151,6 +151,18 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         """
         return out(call("live_audit"))
 
+    @mcp.tool(annotations=_read("What Marc is on"))
+    def live_focus(ctx: Context) -> str:
+        """What Marc has selected in Live, each as a target the other live_* tools take: track, device ("KICK /
+        Simpler", racks down their chains), parameter with its shown value ("PAD / Auto Filter / Frequency =
+        900 Hz"), scene (number and name) and detail_clip, the clip in Detail View ({track, name, bars} on the
+        arrangement, {track, name, scene} in Session). Use it for "this clip" or "the knob I'm on". Read-only.
+
+        Example:
+          live_focus()   -> {"track": "VOX", "device": "VOX / EQ Eight", "detail_clip": {"track": "VOX", "name": "vox", "bars": "97-104"}}
+        """
+        return out(call("live_focus"))
+
     @mcp.tool(annotations=_read("Read one track or device"))
     def live_track(ctx: Context, track: str, response_format: Format = "concise") -> str:
         """One track in depth: volume, pan and sends as shown, routing (output, input, monitor), every
@@ -485,7 +497,8 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         Without scene or bar: a device, plugin, preset or sample from Live's browser, at the end of the
         track's chain (Live inserts after the selected device, so the last one is selected first). Found by
         exact name inside Live, searching the first few thousand items a few folders deep, or by any path
-        from live_browser_find. Returns the track's devices after loading.
+        or uri from live_browser_find. Returns the track's devices after loading. The selected track and device
+        are put back afterwards, so Marc's view stays where it was.
 
         With scene (name, or number from 1) or bar: item is the absolute path of an audio file, placed on
         an audio track as a new clip in that empty session slot, or in the arrangement starting at that bar.
