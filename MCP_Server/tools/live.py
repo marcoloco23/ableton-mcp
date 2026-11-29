@@ -28,7 +28,8 @@ INSTRUCTIONS = """Ableton Live, the set that is open right now. Conventions ever
   A bare number is Live's raw value; prefer the shown text.
 - Session view: name the scene, or give its number (1 is the top scene). With scene=, the notes tools read and write
   that slot's clip, its bars counted from the clip's start; live_scenes lists them, live_clips("to_arrangement") copies them.
-- Start with live_overview to know the set (its "audit" lines say what will trip the work up; live_audit adds the sidechain map),
+- Start with live_overview to know the set (its "audit" lines say what will trip the work up; live_audit adds the sidechain map;
+  its "heard" line says what reaches the master at the playhead, live_heard for any bars or a scene, before any A/B or take),
   live_track to see one track's devices and settings. Use live_lom only for what no other tool covers.
 """
 
@@ -77,7 +78,7 @@ def _grid_text(rows: list[list[Any]], first_bar: float) -> str:
 
 
 # Jobs Live may work on for up to a minute (the Remote Script's dispatch.timeout); the rest answer in 10 s.
-LONG = ("lom_batch", "live_overview", "live_audit", "live_track", "live_notes_read", "live_notes_write", "live_clips", "live_load")
+LONG = ("lom_batch", "live_overview", "live_audit", "live_heard", "live_track", "live_notes_read", "live_notes_write", "live_clips", "live_load")
 
 
 def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
@@ -123,6 +124,8 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         and "soloed" come first, the tracks Live silences via solo carry the flag "silenced by solo", and
         each section lists them under silenced_by_solo, not playing. "audit" then lists, one line each, what
         live_audit flags (duplicate names, clips under a 16th or past END, leftovers, mutes, unused seats).
+        "heard" says in one line how many tracks reach the master in the bar at the playhead
+        and which play there unheard, and why (live_heard for any bars or a scene).
 
         response_format "concise" gives clip bars as merged spans ("17-48, 65-208"); "detailed" lists each
         clip by name and bars, plus pan and sends per track.
@@ -150,6 +153,31 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
                              "sidechain": [{"device": "Compressor", "keyed_by": "👊 KICK / Post FX", "tracks": ["PAD"]}]}
         """
         return out(call("live_audit"))
+
+    @mcp.tool(annotations=_read("What reaches the master"))
+    def live_heard(ctx: Context, bars: str | None = None, scene: str | int | None = None,
+                   tracks: list[str] | None = None) -> str:
+        """What is heard, per track: for the bar at the playhead (no arguments), for bars, or for a Session scene as
+        if it were fired. Run it before any A/B, recording or measurement, and before saying a part is in: "in the
+        set" is not "heard" (29.11.2026: an arrangement was built with the vocals muted).
+        heard: each track that reaches the master, with its volume as shown; via names the track it plays through
+        its input, session the Session clip it plays instead of the arrangement, notes_pass the MIDI effects its notes
+        pass (Chord, Pitch, Scale: what Live plays is not the MIDI written).
+        silent: each track that plays there and is NOT heard, with why: "track muted", "group '🥁 DRUMS' muted",
+        "solo elsewhere: 'SERUM' soloed", "track fader at -inf dB", "track with its instrument 'Serum 2' off",
+        "track shut by Utility 'Fade' gain -inf dB", "track output Sends Only: …", "clip muted: 'Vox A'",
+        "monitor In: …", "offline media: …", "Session clip 'X' (scene 3) overrides the arrangement…",
+        "stopped in Session (Back to Arrangement is lit)…".
+        idle: tracks with nothing to play there. warnings: a solo, the master at -inf, Back to Arrangement lit.
+        tracks narrows the answer (a group brings its tracks). live_overview's "heard" line says the same for the
+        playhead's bar.
+
+        Examples:
+          live_heard()                                  -> what reaches the master where the playhead is
+          live_heard(bars="49-64")                      -> the drop: is the CLAP heard? why not?
+          live_heard(scene="LINE B", tracks=["🎤 VOX"])  -> would the vocal be heard if LINE B were fired
+        """
+        return out(call("live_heard", bars=bars, scene=scene, tracks=tracks))
 
     @mcp.tool(annotations=_read("Read one track or device"))
     def live_track(ctx: Context, track: str, response_format: Format = "concise") -> str:

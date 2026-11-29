@@ -1187,6 +1187,10 @@ def _get_registry():
             "handler": live.audit,
             "modifying": True,
         },
+        "live_heard": {
+            "handler": live.heard,
+            "modifying": True,
+        },
         "live_track": {
             "handler": live.track,
             "modifying": True,
@@ -1395,7 +1399,7 @@ def _simpler_region(song, p, ctrl):
 
 
 # Jobs that can outlast the usual 10 s on Live's main thread (a big set, a browser scan, many clips).
-_LONG = ("lom_batch", "live_batch", "live_overview", "live_audit", "live_track", "live_notes_read", "live_notes_write", "live_clips", "live_load")
+_LONG = ("lom_batch", "live_batch", "live_overview", "live_audit", "live_heard", "live_track", "live_notes_read", "live_notes_write", "live_clips", "live_load")
 
 
 def timeout(command_type):
