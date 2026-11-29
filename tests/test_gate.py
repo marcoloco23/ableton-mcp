@@ -363,6 +363,38 @@ def test_script_info_reports_the_loaded_build_and_what_runs():
     r = dispatch.run("script_info", {}, demo_song(), C())["result"]
     assert r["build_id"] == "2026-11-29.w0" and r["live_version"] == "12.4.16"
     assert "live_undo" in r["commands"] and "fire_clip" in r["commands"] and r["aliases"]["live_simpler"] == "simpler_region"
-    assert len(r["handlers_hash"]) == 12 and r["policy"]["allow"]["delete"] is False and r["timeouts"]["long"] == 60.0
+    assert len(r["handlers_hash"]) == 12 and r["policy"]["allow"]["delete"] is False
+    # the server's client takes its waits from this table (B's handshake contract): long jobs 60 s, the rest 10 s
+    from MCP_Server.client import script_wait
+    assert [script_wait(r, c) for c in ("live_overview", "live_scenes", "live_warp", "live_set")] == [60, 60, 60, 10]
     old = dispatch.run("script_info", {}, demo_song(), Ctrl())["result"]
     assert old["build_id"].startswith("none") and old["live_version"] is None
+
+
+# --- integration seams (29.11.2026: Wave 1 arguments the gate did not know) ----------------------------
+
+@pytest.mark.parametrize("p, want", [
+    ({"back_to_arrangement": True}, {"playback"}), ({"locator": "DROP 2"}, {"playback"}),
+    ({"scale": "Minor", "root": "F"}, {"edit"}), ({"launch_quantization": "1 Bar"}, {"edit"}),
+    ({"groove_amount": "40 %"}, {"edit"}), ({"punch_in": True}, {"record"}), ({"count_in": "1 Bar"}, {"record"}),
+    ({}, set())])
+def test_every_transport_argument_is_a_write(p, want):
+    assert dispatch.categories("live_transport", p) == want
+
+
+@pytest.mark.parametrize("p, want", [
+    ({"action": "to_arrangement", "scene": "A", "bars": "1-8", "clear": True}, {"edit", "delete"}),
+    ({"action": "duplicate", "bars": "1-8", "to_bar": 9, "overwrite": True}, {"edit", "delete"}),
+    ({"action": "set", "bars": "1", "clip": {"gain": "-3 dB"}}, {"edit"}), ({"action": "delete"}, {"delete"})])
+def test_clips_that_take_clips_away_need_delete(p, want):
+    assert dispatch.categories("live_clips", p) == want
+
+
+def test_back_to_arrangement_is_refused_in_hands_off(_safety_file_in_tmp):
+    write(_safety_file_in_tmp, {"read_only": True})
+    with pytest.raises(policy.Refused, match="hands-off"):
+        dispatch.gate("live_transport", {"back_to_arrangement": True}, "c1")
+    with pytest.raises(policy.Refused, match="hands-off"):
+        dispatch.gate("live_handback", {}, "c1")
+    assert dispatch.gate("live_focus", {}, "c1")[0] == "live_focus"
+    assert dispatch.gate("live_heard", {"bars": "1-4"}, "c1")[0] == "live_heard"

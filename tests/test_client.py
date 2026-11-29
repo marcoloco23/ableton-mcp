@@ -328,3 +328,56 @@ def test_overview_warns_first_when_the_repo_has_other_server_code(monkeypatch):
     monkeypatch.setattr(tools, "code_version", lambda root=None: started)
     r = asyncio.run(m.call_tool("live_overview", {}))
     assert "server" not in json.loads(r[0][0].text if isinstance(r, tuple) else r[0].text)
+
+
+# the Wave 1 tools through the client (29.11.2026 integration) ------------------------------------------------
+
+def test_locators_waits_for_every_locator_of_a_list_by_id():
+    first = {"locators": [], "queued": 1, "recent": [{"id": 1, "action": "set", "asked_bar": 97.0, "landed_bar": 97.0}]}
+    done = {"locators": [{"bar": 97, "name": "BREAK"}, {"bar": 209, "name": "END"}],
+            "recent": [{"id": 1, "action": "set", "asked_bar": 97.0, "landed_bar": 97.0},
+                       {"id": 2, "action": "set", "name": "END", "asked_bar": 209.0, "landed_bar": 209.5}]}
+    conn = Conn({"live_locators": [{"pending": "set", "bar": 97.0, "ids": [1, 2]}, first, done]})
+    r = live_with(conn).locators("set", locators=[{"bar": 97, "name": "BREAK"}, {"bar": 209, "name": "END"}])
+    assert r["locators"] == done["locators"] and "recent" not in r and "'END' at bar 209.5" in r["warning"]
+    assert conn.sent[0][1] == {"action": "set", "locators": [{"bar": 97, "name": "BREAK"}, {"bar": 209, "name": "END"}]}
+    conn = Conn({"live_locators": [{"pending": "set", "bar": 97.0, "ids": [1, 2]}] + [first] * 40})
+    with pytest.raises(TimeoutError, match="did not finish the locators within 5 s"):
+        live_with(conn).locators("set", locators=[{"bar": 97}, {"bar": 209}])
+
+
+def test_browser_find_asks_again_while_live_indexes_and_says_what_it_did_not_reach():
+    partial = {"matches": [], "complete": False, "not_searched": ["samples"]}
+    found = {"matches": [{"name": "Basic Organ Bass.adv"}], "complete": True}
+    conn = Conn({"browser_find": [partial, found]})
+    assert live_with(conn).browser_find("Basic Organ Bass", refresh=True) == found
+    assert [p for _, p, _ in conn.sent] == [{"name": "Basic Organ Bass", "limit": 10, "refresh": True},
+                                            {"name": "Basic Organ Bass", "limit": 10}]  # refresh only once
+    conn = Conn({"browser_find": [dict(partial) for _ in range(200)]})
+    assert "had not reached samples" in live_with(conn).browser_find("X", wait_s=1.0)["stopped"]
+
+
+def test_transport_handback_focus_set_and_clips_send_the_new_arguments():
+    conn = Conn()
+    live = live_with(conn)
+    live.transport(back_to_arrangement=True, scale="Minor", root="F")
+    live.handback()
+    live.focus()
+    live.set([{"target": "PAD / volume", "value": "-6 dB"}], override=True)
+    live.clips("set", track="VOX", bars="97", clip={"gain": "-3 dB"}, skip_muted=False, clear=True)
+    sent = [(n, p) for n, p, _ in conn.sent]
+    assert sent[0] == ("live_transport", {"back_to_arrangement": True, "root": "F", "scale": "Minor"})
+    assert [n for n, _ in sent[1:3]] == ["live_handback", "live_focus"] and sent[3][1]["override"] is True
+    assert sent[4][1] == {"action": "set", "track": "VOX", "bars": "97", "times": 1, "clip": {"gain": "-3 dB"},
+                          "skip_muted": False, "clear": True}
+
+
+def test_the_heard_tool_goes_through_the_client_and_waits_long():
+    conn = Conn({"live_heard": {"heard": [], "silent": []}})
+    assert live_with(conn).heard(bars="49-64") == {"heard": [], "silent": []}
+    assert conn.sent == [("live_heard", {"bars": "49-64"}, 65.0)]
+
+
+def test_the_fallback_table_matches_the_scripts_own():
+    from handlers import dispatch
+    assert set(C.LONG) == set(dispatch._LONG)

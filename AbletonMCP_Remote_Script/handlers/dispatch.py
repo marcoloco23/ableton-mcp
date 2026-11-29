@@ -1428,9 +1428,10 @@ def _simpler_region(song, p, ctrl):
     }
 
 
-# Jobs that can outlast the usual 10 s on Live's main thread (a big set, a browser scan, many clips).
+# Jobs that can outlast the usual 10 s on Live's main thread (a big set, a browser scan, many clips). live_scenes
+# (duplicate copies every clip) and live_warp (marker by marker) ran past 10 s on 29.11.2026 (W1.2c).
 _LONG = ("lom_batch", "live_batch", "get_project_overview", "live_overview", "live_audit", "live_heard", "live_track",
-         "live_notes_read", "live_notes_write", "live_clips", "live_load")
+         "live_notes_read", "live_notes_write", "live_clips", "live_load", "live_scenes", "live_warp")
 
 
 def timeout(command_type):
@@ -1466,14 +1467,26 @@ def _by_action(table, default="edit", missing=None, key="action"):
 
 
 def _transport_category(p):
+    """What a live_transport call changes. Every argument counts (29.11.2026 integration: the Wave 1 arguments
+    back_to_arrangement, locator, scale, ... were missing here, so such a call passed the gate as a read, through
+    hands-off and another connection's lease)."""
     out = set()
-    if p.get("play") is not None or p.get("position_bar") is not None:
+    if any(p.get(k) is not None for k in ("play", "position_bar", "locator", "back_to_arrangement")):
         out.add("playback")
-    if p.get("record") is not None:
+    if any(p.get(k) is not None for k in ("record", "punch_in", "punch_out", "count_in")):
         out.add("record")
-    if any(p.get(k) is not None for k in ("tempo", "loop_bars", "loop", "metronome")):
+    if any(p.get(k) is not None for k in ("tempo", "loop_bars", "loop", "metronome", "launch_quantization",
+                                          "groove_amount", "swing_amount", "root", "scale")):
         out.add("edit")
     return out
+
+
+def _clips_category(p):
+    """live_clips: delete deletes; clear=True (to_arrangement empties the bars first) and overwrite=True (a copy
+    replaces the clips under it) take clips away too, so they need delete as well."""
+    if p.get("action") == "delete":
+        return "delete"
+    return {"edit", "delete"} if p.get("clear") or p.get("overwrite") else "edit"
 
 
 def _set_category(p):
@@ -1523,7 +1536,7 @@ _CATEGORY = {
     "record_automation": {"record", "playback"},
     "live_overview": None, "live_audit": None, "live_heard": None, "live_track": None, "live_set": _set_category,
     "live_batch": _batch_category, "live_notes_read": None, "live_notes_write": "edit",
-    "live_clips": _by_action({"delete": "delete"}),
+    "live_clips": _clips_category,
     "live_tracks": _by_action({"delete": "delete", "create": "structure", "duplicate": "structure"}),
     "live_transport": _transport_category,
     "live_locators": _by_action({"list": None, "delete": "delete"}, missing="list"),
@@ -1873,7 +1886,8 @@ def _script_info(song, p, ctrl):
         "commands": sorted(_get_registry()),
         "aliases": dict(_ALIASES, live_lom="lom_<op>"),
         "long": list(_LONG),
-        "timeouts": {"default": timeout(""), "long": timeout(_LONG[0])},
+        # per command, as MCP_Server.client.script_wait reads it: {"<cmd>": s, ..., "default": s}
+        "timeouts": dict(dict((c, timeout(c)) for c in _LONG), default=timeout("")),
         "policy": dict((k, pol[k]) for k in ("path", "exists", "error", "read_only", "allow", "deny_commands",
                                              "lease_idle_s")),
         "lease": policy.lease_view(ctrl),

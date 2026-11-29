@@ -180,7 +180,8 @@ def test_transport_jumps_to_a_locator_while_stopped_only(song):
         run(live.transport, song, locator="DROP 9")
 
 
-def test_handback_puts_everything_right_and_deletes_only_the_recorders_tracks(song):
+def test_handback_puts_everything_right_and_deletes_only_the_recorders_tracks(song, _safety_file_in_tmp):
+    _safety_file_in_tmp.write_text('{"allow": {"delete": true}}')
     song.is_playing, song.record_mode, song.session_record = True, True, True
     song.tracks[1].solo, song.tracks[0].arm = True, True
     song.tracks.append(Track("REC SERUM BASS", audio=True))             # the recorder's
@@ -199,6 +200,15 @@ def test_handback_puts_everything_right_and_deletes_only_the_recorders_tracks(so
     assert r["left"][-1] == "not saved: live_save saves the set"
     assert not song.is_playing and not song.record_mode and not song.tracks[1].solo and not song.back_to_arranger
     assert "session" not in r["state"]
+
+
+def test_handback_with_delete_off_leaves_the_rec_track_and_says_why(song):
+    """No safety file: delete is off, so handback still stops and unsolos but keeps the REC track (29.11.2026)."""
+    song.tracks[1].solo = True
+    song.tracks.append(Track("REC SERUM BASS", audio=True))
+    r = run(live.handback, song)
+    assert r["fixed"] == ["unsoloed 'SERUM BASS'"] and "REC SERUM BASS" in [t.name for t in song.tracks]
+    assert any(x.startswith("track 'REC SERUM BASS': deleting is off in the safety file") for x in r["left"])
 
 
 def test_handback_on_a_clean_set_fixes_nothing(song):

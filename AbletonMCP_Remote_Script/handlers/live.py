@@ -14,7 +14,7 @@ import os
 import re
 import time
 
-from . import lom, params
+from . import lom, params, policy
 from .browser import select_track
 
 
@@ -1836,10 +1836,18 @@ def handback(song, p, ctrl):
         if _on(t, "solo"):
             step("unsoloed '%s'" % t.name, lambda t=t: setattr(t, "solo", False))
     names = set(t.name for t in song.tracks)
+    # The gate lets handback through without delete (stopping and unsoloing must work with delete off), so the
+    # REC clean-up asks the safety policy itself (29.11.2026 integration: delete is off without a safety file).
+    pol = policy.load()
+    may_delete = pol["allow"].get("delete", False) and not pol["read_only"] and not pol["error"]
     for t in reversed(list(song.tracks)):
         m = REC_TRACK.match(t.name)
         if m and m.group(1) in names and not _clips(t):
-            step("deleted '%s'" % t.name, lambda t=t: song.delete_track(list(song.tracks).index(t)))
+            if may_delete:
+                step("deleted '%s'" % t.name, lambda t=t: song.delete_track(list(song.tracks).index(t)))
+            else:
+                left.append("track '%s': deleting is off in the safety file %s; delete it by hand, or set "
+                            "\"allow\": {\"delete\": true} there" % (t.name, pol["path"]))
         elif TEMP_TRACK.search(t.name):
             left.append("track '%s' (not made by the recorder, or holds arrangement clips): delete it by hand if it "
                         "is done" % t.name)
