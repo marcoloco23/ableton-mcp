@@ -940,7 +940,9 @@ def _scenes(song, detailed=False):
 
 
 def scenes(song, p, ctrl):
-    """list | create | rename | fire | delete session scenes, by name or number (1 the top one)."""
+    """list | create | duplicate | rename | fire | delete session scenes, by name or number (1 the top one).
+    duplicate is Live's Duplicate Scene: a copy of `scene` with every clip, right below it, named `name`
+    when given (Stank Face, 28.11.2026: six variants were rebuilt clip by clip for want of it)."""
     action = p.get("action", "list")
     if action == "list":
         return {"scenes": _scenes(song, detailed=not _concise(p))}
@@ -963,8 +965,13 @@ def scenes(song, p, ctrl):
         return {"action": action, "scene": number, "name": sc.name}
     elif action == "delete":
         song.delete_scene(number - 1)
+    elif action == "duplicate":
+        song.duplicate_scene(number - 1)
+        if p.get("name"):
+            list(song.scenes)[number].name = p["name"]
+        return {"action": action, "scene": number + 1, "from": number, "scenes": _scenes(song)}
     else:
-        raise ValueError("action is list, create, rename, fire or delete, not '%s'" % action)
+        raise ValueError("action is list, create, duplicate, rename, fire or delete, not '%s'" % action)
     return {"action": action, "scene": number, "scenes": _scenes(song)}
 
 
