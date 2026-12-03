@@ -71,6 +71,9 @@ class Chain:
     def __init__(self, name, devices):
         self.name, self.devices = name, list(devices)
 
+    def delete_device(self, i):
+        del self.devices[i]
+
 
 EQ_TYPES = ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "High Shelf", "Low Pass 12dB", "Low Pass 48dB"]
 
@@ -292,6 +295,9 @@ class Track:
 
     def delete_clip(self, clip):
         self.arrangement_clips.remove(clip)
+
+    def delete_device(self, i):
+        del self.devices[i]
 
     def create_audio_clip(self, path, position):
         self.arrangement_clips.append(Clip(path.rsplit("/", 1)[-1].rsplit(".", 1)[0], position, position + 16.0))

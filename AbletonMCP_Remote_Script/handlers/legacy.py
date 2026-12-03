@@ -109,9 +109,9 @@ def registry():
         "set_chain_device_parameter": _e(lambda s, p, c: devices.set_chain_device_parameter(
             s, T(p), D(p), need(p, "chain_index"), need(p, "chain_device_index"), need(p, "parameter_index"),
             p.get("value", 0.0), _tt(p), c), "edit"),
-        "delete_device": _e(lambda s, p, c: devices.delete_device(s, T(p), D(p), _tt(p), c), "delete"),
+        "delete_device": _e(lambda s, p, c: devices.delete_device(s, T(p), D(p), _tt(p), c, p.get("expect")), "delete"),
         "delete_chain_device": _e(lambda s, p, c: devices.delete_chain_device(
-            s, T(p), D(p), need(p, "chain_index"), need(p, "chain_device_index"), _tt(p), c), "delete"),
+            s, T(p), D(p), need(p, "chain_index"), need(p, "chain_device_index"), _tt(p), c, p.get("expect")), "delete"),
         "set_clip_color": _e(lambda s, p, c: clips.set_clip_color(s, T(p), C(p), p.get("color_index", 0), c), "edit"),
         "quantize_clip": _e(lambda s, p, c: midi.quantize_clip(s, T(p), C(p), p.get("quantize_to", 0.25), c), "edit"),
         "transpose_clip": _e(lambda s, p, c: midi.transpose_clip(s, T(p), C(p), p.get("semitones", 0), c), "edit"),
