@@ -738,7 +738,7 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         Examples:
           live_lom("get", path="tracks", fields=["name", "is_frozen", "output_routing_type.display_name"])
           live_lom("set", path="tracks[SUB].arrangement_clips[@113].color_index", value=12)
-          live_lom("call", path="tracks[BASS MID].delete_device", args=[2])
+          live_lom("call", path="tracks[BASS MID].delete_device", args=["EQ Eight"])   # by name, never position
           live_lom("batch", ops=[{"op": "call", "path": "undo"}, {"op": "get", "path": "tracks[PAD].devices.name"}])
         """
         return out(run(lambda: live.lom(op, path=path, value=value, value_path=value_path, args=args, fields=fields,

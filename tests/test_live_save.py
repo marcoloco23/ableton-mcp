@@ -67,3 +67,16 @@ def test_the_registered_tool_refuses_a_never_saved_set(monkeypatch):
     with pytest.raises(ToolError, match="never been saved"):
         asyncio.run(m.call_tool("live_save", {}))
     assert pressed == []
+
+
+def test_a_failed_keystroke_says_macos_own_words(monkeypatch):
+    import subprocess as sp
+    monkeypatch.setattr(live_save.subprocess, "run",
+                        lambda *a, **k: sp.CompletedProcess(a, 1, "", "execution error: not allowed to send keystrokes (1002)"))
+    with pytest.raises(RuntimeError, match="not allowed to send keystrokes.*nothing was saved"):
+        live_save._cmd_s()
+
+
+def test_live_is_found_by_bundle_id_and_never_launched():
+    assert 'application id "com.ableton.live" is running' in live_save.SCRIPT[0]
+    assert "whose bundle identifier" not in " ".join(live_save.SCRIPT)

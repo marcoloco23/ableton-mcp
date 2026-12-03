@@ -20,15 +20,24 @@ NEVER_SAVED = ("the set open in Live has never been saved, so Cmd+S would open L
                "save it once by hand (File > Save Live Set As) and run this again. Nothing was sent to Live.")
 
 
+SCRIPT = ['if not (application id "com.ableton.live" is running) then error "Live is not running"',
+          'tell application id "com.ableton.live" to activate',
+          'delay 0.4',
+          'tell application "System Events" to keystroke "s" using command down']
+
+
 def _cmd_s() -> None:
-    script = ['tell application "System Events" to set p to name of first process whose bundle identifier is "com.ableton.live"',
-              'tell application "System Events" to tell process p to set frontmost to true',
-              'delay 0.4',
-              'tell application "System Events" to keystroke "s" using command down']
+    """Live to the front by its bundle id through Launch Services, then Cmd+S. 2.12.2026: asking System Events for
+    the process 'whose bundle identifier is com.ableton.live' failed (-1719) while Live was open, and the error
+    was hidden; a failure now says macOS's own words."""
     args = ["osascript"]
-    for line in script:
+    for line in SCRIPT:
         args += ["-e", line]
-    subprocess.run(args, check=True, capture_output=True, timeout=15)
+    r = subprocess.run(args, capture_output=True, text=True, timeout=15)
+    if r.returncode:
+        raise RuntimeError("Cmd+S to Live failed: %s (System Settings > Privacy & Security > Accessibility must "
+                           "allow the app running this; nothing was saved)" % ((r.stderr or r.stdout).strip() or
+                                                                             "osascript exit %d" % r.returncode))
 
 
 def _mtime_ns(f: Path) -> int | None:

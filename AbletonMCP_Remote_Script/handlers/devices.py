@@ -198,8 +198,15 @@ def set_chain_device_parameter(song, track_index, device_index, chain_index, cha
         raise
 
 
-def delete_device(song, track_index, device_index, track_type="track", ctrl=None):
-    """Delete a device from a track."""
+def _expect(name, expect):
+    """A delete by position names the device it means (expect); a mismatch deletes nothing (see lom._delete_by_name)."""
+    if not expect or str(expect).strip().lower() != str(name).strip().lower():
+        raise ValueError("refused: the device at that position is '%s'; a delete must name the device it means "
+                         "(expect=...)%s. Nothing was deleted." % (name, ", not '%s'" % expect if expect else ""))
+
+
+def delete_device(song, track_index, device_index, track_type="track", ctrl=None, expect=None):
+    """Delete a device from a track; expect is the device's name, checked before anything is deleted."""
     try:
         track = resolve_track(song, track_index, track_type)
         device_list = list(track.devices)
@@ -207,6 +214,7 @@ def delete_device(song, track_index, device_index, track_type="track", ctrl=None
             raise IndexError("Device index out of range (have " + str(len(device_list)) + " devices)")
         device = device_list[device_index]
         name = device.name
+        _expect(name, expect)
         class_name = device.class_name
         track.delete_device(device_index)
         return {
@@ -221,7 +229,8 @@ def delete_device(song, track_index, device_index, track_type="track", ctrl=None
         raise
 
 
-def delete_chain_device(song, track_index, device_index, chain_index, chain_device_index, track_type="track", ctrl=None):
+def delete_chain_device(song, track_index, device_index, chain_index, chain_device_index, track_type="track", ctrl=None,
+                        expect=None):
     """Delete a device from inside a rack's chain."""
     try:
         track = resolve_track(song, track_index, track_type)
@@ -240,6 +249,7 @@ def delete_chain_device(song, track_index, device_index, chain_index, chain_devi
             raise IndexError("Chain device index out of range (have " + str(len(chain_devices)) + " devices)")
         target = chain_devices[chain_device_index]
         name = target.name
+        _expect(name, expect)
         class_name = target.class_name
         chain.delete_device(chain_device_index)
         return {

@@ -489,7 +489,42 @@ def _issues(song, sound):
     if seats:
         out.append(("unused seats", "an instrument loaded, no clip in the arrangement (use the seat before adding a "
                     "track): " + _listed(seats)))
+    loop = [t.name for t in ts if _route(t, "input_routing_type") == "Resampling"
+            and (getattr(t, "current_monitoring_state", 2) == 0
+                 or (getattr(t, "current_monitoring_state", 2) == 1 and _on(t, "arm")))]
+    if loop:
+        out.append(("feedback", "monitoring Resampling, the master played back into itself (on All I Need a "
+                    "RESAMPLE track on monitor In sat under every level we measured): monitor Off unless it is meant "
+                    "to play: " + _listed(loop)))
+    slow = ["%s / %s %d ms" % (name, d.name, round(ms)) for name, t in _all_chains(song)
+            for d in _all_devices(t.devices) for ms in [_latency_ms(song, d)] if ms >= LATENCY_MS]
+    if slow:
+        out.append(("latency", "plug-ins adding %d ms or more (a 50 ms Ozone 8 on the pre-master delayed All I Need "
+                    "for Marc, even bypassed; prefer Live's own devices): %s" % (LATENCY_MS, _listed(slow))))
     return out
+
+
+LATENCY_MS = 10
+
+
+def _all_chains(song):
+    """(name, track) for every track, return and the master."""
+    for t in list(song.tracks) + list(song.return_tracks):
+        yield t.name, t
+    yield "Master", song.master_track
+
+
+def _latency_ms(song, d):
+    """A device's latency in ms (Live reports it per device; 0 where it does not)."""
+    ms = getattr(d, "latency_in_ms", None)
+    if ms is None:
+        samples = getattr(d, "latency_in_samples", 0) or 0
+        rate = getattr(song, "sample_rate", 0) or 48000.0
+        ms = 1000.0 * samples / rate
+    try:
+        return float(ms)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 GRID_BEATS = 0.25     # the 16th grid: an edge off it flams against the kick
@@ -570,7 +605,8 @@ def audit(song, p, ctrl):
     """What in the set trips the work up, read-only: duplicate track names, clips under a 16th, clips off the 16th
     grid, overlapping or with a dropout under a bar inside a section (see _grid), clips past the END
     locator and missing START / END, REC / CAND / BUILD LOOP tracks and CANDIDATES scenes, solo and mute,
-    instruments loaded on tracks with no clip, and the sidechain map."""
+    instruments loaded on tracks with no clip, a track monitoring Resampling (feedback), plug-ins with 10 ms
+    of latency or more, and the sidechain map."""
     return {"issues": [{"check": c, "text": text} for c, text in _issues(song, Sound(song))],
             "sidechain": _sidechains(song)}
 

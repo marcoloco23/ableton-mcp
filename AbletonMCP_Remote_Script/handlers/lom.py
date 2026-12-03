@@ -533,9 +533,24 @@ def lom_set(song, p, ctrl):
     return {"path": p["path"], "value": plain(getattr(parent, attr))}
 
 
+def _delete_by_name(song, ctrl, path, args):
+    """delete_device takes the device's NAME, never its position: on 2.12.2026 a remembered position, stale after a
+    reorder, deleted the master's Glue Compressor instead of the plug-in meant. The name ('Glue Compressor',
+    'EQ Eight#2' for the second of two) is looked up on the track or chain the path names, at the moment of the call."""
+    owner = resolve(song, ctrl, path.rsplit(".", 1)[0])
+    devs = list(owner.devices)
+    where = " on '%s'" % getattr(owner, "name", "")
+    if len(args) != 1 or not isinstance(args[0], str) or str(args[0]).strip().lstrip("-").isdigit():
+        raise ValueError("delete_device takes the device's name, not its position (a position goes stale after any "
+                         "reorder); devices%s: %s" % (where, ", ".join("'%s'" % d.name for d in devs) or "none"))
+    return [devs.index(find(devs, args[0], "device", where))]
+
+
 def lom_call(song, p, ctrl):
     method = resolve(song, ctrl, p["path"])
     args = [lom_arg(song, ctrl, a) for a in p.get("args", [])]
+    if p["path"].split(".")[-1] == "delete_device":
+        args = _delete_by_name(song, ctrl, p["path"], args)
     out = {"path": p["path"], "result": plain(method(*args))}
     warning = _outside_group(song, p["path"], args)
     if warning:
