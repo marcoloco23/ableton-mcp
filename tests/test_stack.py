@@ -63,14 +63,16 @@ def test_gain_is_20_log10_of_the_volume():
 def test_tracks_reuse_an_empty_one_of_the_name_and_number_the_rest():
     tracks = [{"name": "🥁 DRUMS", "kind": "group"}, {"name": "DRUM LOOP", "kind": "audio", "group": "🥁 DRUMS"},
               {"name": "🎹 MUSIC", "kind": "group"}, {"name": "CHORD LOOP", "kind": "audio", "clips": "5-12"},
-              {"name": "MUSIC LOOP", "kind": "audio"}]
-    layers = [{"type": t, "name": "x.wav"} for t in ("drums", "drums", "chords", "chords", "others", "bass")]
+              {"name": "MUSIC LOOP", "kind": "audio"}, {"name": "🎤 VOX", "kind": "group"},
+              {"name": "VOX LOOP", "kind": "audio", "group": "🎤 VOX", "devices": ["EQ Eight"]}]
+    layers = [{"type": t, "name": "x.wav"} for t in ("drums", "drums", "chords", "chords", "others", "bass", "vocals")]
     S.assign(layers, tracks, [{"scene": 1, "name": "GROOVE A", "clips": ["MUSIC LOOP"]}])
     assert [(la["track"], la["new"], la["group"]) for la in layers] == [
         ("DRUM LOOP", False, "🥁 DRUMS"), ("DRUM LOOP 2", True, "🥁 DRUMS"),
         ("CHORD LOOP 2", True, "🎹 MUSIC"), ("CHORD LOOP 3", True, "🎹 MUSIC"),   # CHORD LOOP has arrangement clips
         ("MUSIC LOOP 2", True, "🎹 MUSIC"),                                        # MUSIC LOOP has a session clip
-        ("BASS LOOP", True, None)]                                                 # the set has no 🎸 BASS group
+        ("BASS LOOP", True, None),                                                 # the set has no 🎸 BASS group
+        ("VOX LOOP 2", True, "🎤 VOX")]                                            # VOX LOOP has a device: left alone
 
 
 def test_files_are_found_by_name_ignoring_case_the_first_root_first(tmp_path):
@@ -132,12 +134,28 @@ def test_the_whole_stack_goes_in_with_these_calls(tmp_path):
                        "clip": {"pitch_coarse": 0, "warping": True, "looping": True, "muted": True}}),
         ("live_clips", {"action": "set", "track": "CHORD LOOP", "scene": "GROOVE A",
                         "clip": {"gain": "-7.2 dB", "warp_mode": "Complex Pro"}}),
-        ("live_scenes", {"response_format": "detailed"})]
+        ("live_scenes", {"response_format": "detailed"}),
+        ("live_overview", {})]
     assert (r["stack"], r["bpm"], r["key"], r["loaded"], r["missing"]) == ("Light Maybe", 132, "E Minor", True, [])
     assert [(la["track"], la["new"], la["bars_ok"]) for la in r["layers"]] == [
         ("DRUM LOOP", False, True), ("BASS LOOP", True, True), ("CHORD LOOP", True, False)]
     assert r["check"] == ["CHORD LOOP loops 7.74 bars, the stack says 8 (the file is 120 BPM: live_warp sets it straight)"]
     assert "LOOP 7.74 BARS" in S.render(r) and "bars ok" in S.render(r)
+
+
+def test_the_templates_seat_with_an_eq_is_left_alone_and_a_device_on_a_stack_track_is_reported(tmp_path):
+    conn = template(after=[{"track": "DRUM LOOP 2", "length_bars": 2.0}])
+    seat = {"name": "DRUM LOOP", "kind": "audio", "group": "🥁 DRUMS", "devices": ["EQ Eight"]}
+    conn.answers["live_overview"] = [
+        {"tracks": [{"name": "🥁 DRUMS", "kind": "group"}, seat]},
+        {"tracks": [{"name": "🥁 DRUMS", "kind": "group"}, seat,   # the new track came with a default device
+                    {"name": "DRUM LOOP 2", "kind": "audio", "group": "🥁 DRUMS", "devices": ["Auto Filter"]}]}]
+    conn.answers["live_tracks"] = [{"track": "DRUM LOOP 2", "group": "🥁 DRUMS"}]
+    r = S.bring(Live(conn), URL, allow_missing=True, roots=files(tmp_path, NAMES[:1]), page=PAGE)
+    assert [(p["name"], p["in_group"]) for n, p in conn.sent if n == "live_tracks"] == [("DRUM LOOP 2", "🥁 DRUMS")]
+    assert all(p["track"] == "DRUM LOOP 2" for n, p in conn.sent if n in ("live_load", "live_clips"))
+    assert r["check"] == ["DRUM LOOP 2 has Auto Filter on it: a stack layer's track carries nothing (an EQ or filter "
+                          "there cuts the loop, e.g. its low end); take it off"]
 
 
 def test_a_missing_file_changes_nothing_in_live_and_is_named(tmp_path):
@@ -233,6 +251,18 @@ def test_the_remote_script_takes_every_call_and_the_set_ends_up_as_the_stack(tmp
     # the fake's audio clips are all 2 bars long: the 8-bar chord layer is the one reported
     assert [la["bars_ok"] for la in r["layers"]] == [True, True, False]
     assert r["check"][0].startswith("CHORD LOOP loops 2.0 bars, the stack says 8")
+
+
+def test_on_the_fake_set_a_seat_with_an_eq_keeps_no_clip_and_the_loop_goes_on_a_clean_track(tmp_path):
+    from fake_live import eq_eight
+
+    song = template_song()
+    seat = next(t for t in song.tracks if t.name == "DRUM LOOP")
+    seat.devices.append(eq_eight())
+    r = S.bring(Live(Handlers(song)), URL, allow_missing=True, roots=files(tmp_path, NAMES[:1]), page=PAGE)
+    new = next(t for t in song.tracks if t.name == "DRUM LOOP 2")
+    assert not seat.clip_slots[1].has_clip and new.clip_slots[1].has_clip and not new.devices
+    assert new.group_track.name == "🥁 DRUMS" and r["layers"][0]["track"] == "DRUM LOOP 2" and "check" not in r
 
 
 # --- the MCP face ---------------------------------------------------------------------------------------------

@@ -579,10 +579,12 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
 
         Then: tempo and scale from the stack; an audio track per layer, named by role (DRUM LOOP, SHAKER LOOP /
         PERC LOOP, BASS LOOP, CHORD LOOP, MUSIC LOOP, SYNTH LOOP, LEAD LOOP, VOX LOOP, FX LOOP; an existing
-        track of that name with no clip is used, a second one is "CHORD LOOP 2") in its template group, output
+        track of that name is used only when it has no clip and no device, else a new one is numbered,
+        "DRUM LOOP 2": a layer's track carries nothing) in its template group, output
         straight to SUB LIMITER, fader -6 dB; the file in `scene` with the layer's pitch, warp and loop on, clip
         gain 20·log10(volume), warp mode Beats (unpitched) or Complex Pro, muted when the layer is. Each clip's
-        loop length is then read back against the layer's bars; "check" names any that differs. Returns the
+        loop length is then read back against the layer's bars; "check" names any that differs, and any stack
+        track that has a device on it (an EQ or filter there cuts the loop). Returns the
         stack's name, bpm and key, a row per layer (track, file, pitch, gain, bars_ok) and "missing".
 
         Examples:

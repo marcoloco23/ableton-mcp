@@ -118,8 +118,10 @@ def find_files(names: list[str], roots: list[Any]) -> dict[str, str]:
 
 def assign(layers: list[dict], tracks: list[dict], scenes: list[dict]) -> None:
     """Give each layer its track, from live_overview's track rows and live_scenes' rows: the role's name, an
-    existing audio track of that name when it holds no clip at all (the template's DRUM LOOP), else a new one;
-    a second layer of a role is "CHORD LOOP 2". group is the template group a new track goes in, None when the
+    existing audio track of that name only when it holds no clip at all and no device, else a new one, numbered
+    ("DRUM LOOP 2"): a stack layer's track has NOTHING on it (7.12.2026: the template's DRUM LOOP seat carries an
+    EQ Eight with a 48 dB high-pass at 80 Hz, and reusing it low-cut Marc's drum loop). A second layer of a role
+    is numbered the same way. group is the template group a new track goes in, None when the
     set has no such group; for a track that is there, the group it sits in."""
     rows = {t["name"]: t for t in tracks}
     in_session = {n for s in scenes for n in s.get("clips", [])}
@@ -130,7 +132,8 @@ def assign(layers: list[dict], tracks: list[dict], scenes: list[dict]) -> None:
         while True:
             name = base if k == 1 else "%s %d" % (base, k)
             row = rows.get(name)
-            empty = row is not None and row.get("kind") == "audio" and not row.get("clips") and name not in in_session
+            empty = (row is not None and row.get("kind") == "audio" and not row.get("clips")
+                     and not row.get("devices") and name not in in_session)
             if name not in taken and (row is None or empty):
                 break
             k += 1
@@ -161,7 +164,8 @@ def bring(conn: Any, url: str, scene: str | int = "GROOVE A", allow_missing: boo
     allow_missing (the layers on disk are then loaded, the others left out). Then: tempo and scale; a track per
     layer (assign) with its output on SUB LIMITER and its fader at -6 dB; the file into `scene`, pitched by the
     layer's psOffset, warped, looped, muted when the layer is, clip gain from the layer volume, warp mode Beats for
-    unpitched and Complex Pro for pitched; then each clip's loop length is read back against the layer's bars."""
+    unpitched and Complex Pro for pitched; then each clip's loop length is read back against the layer's bars, and each track's
+    devices too: "check" names a loop of another length and any track with a device on it."""
     stack = parse(page if page is not None else fetch(url))
     layers = stack["layers"]
     if roots is None:
@@ -211,8 +215,12 @@ def bring(conn: Any, url: str, scene: str | int = "GROOVE A", allow_missing: boo
         raise RuntimeError(stop)
     lengths = {c["track"]: c["length_bars"] for c in
                _scene_row(_send(conn, "live_scenes", response_format="detailed")["scenes"], scene).get("clips", [])}
+    devices = {t["name"]: t.get("devices") for t in _send(conn, "live_overview")["tracks"]}
     check = []
     for la in todo:
+        if devices.get(la["track"]):
+            check.append("%s has %s on it: a stack layer's track carries nothing (an EQ or filter there cuts the "
+                         "loop, e.g. its low end); take it off" % (la["track"], ", ".join(devices[la["track"]])))
         la["loop_bars"] = lengths.get(la["track"])
         la["bars_ok"] = la["loop_bars"] is not None and abs(la["loop_bars"] - (la["bars"] or 0)) < 0.01
         if not la["bars_ok"]:
