@@ -452,7 +452,7 @@ def _record_arrangement(song, p, ctrl):
 
     # Setup: position at start, quantize to 1 bar, enable record, fire scene 0
     song.stop_playing()
-    song.current_song_time = 0.0
+    lom.seek(song, 0.0)  # Live starts at its insert marker, not at the playhead
     song.clip_trigger_quantization = 4  # 4 = 1 Bar
 
     # Set initial automation values before recording starts
@@ -932,7 +932,7 @@ def _record_automation(song, p, ctrl):
 
     # Setup
     song.stop_playing()
-    song.current_song_time = 0.0
+    lom.seek(song, 0.0)  # Live starts at its insert marker, not at the playhead
 
     # Set initial values
     for lane in auto_resolved:
@@ -2305,7 +2305,7 @@ def _automate(song, p, ctrl):
     armed = [t for t in song.tracks if getattr(t, "can_be_armed", False) and t.arm]
     for t in armed:
         t.arm = False
-    saved = {"automation_arm": song.session_automation_record, "loop": song.loop}
+    saved = {"automation_arm": song.session_automation_record, "loop": song.loop, "where": lom.where(song)}
     song.loop = False
     song.session_automation_record = True
     _AUTOMATE.clear()
@@ -2351,6 +2351,10 @@ def _automate(song, p, ctrl):
     def restore(error):
         song.session_automation_record = saved["automation_arm"]
         song.loop = saved["loop"]
+        try:  # the playhead and the insert marker where they were
+            lom.put_back(song, ctrl, saved["where"])
+        except Exception as e:
+            ctrl.log_message("automate: putting the playhead back failed: %s" % e)
         for l in lanes:  # the seek set values by hand; hand these lanes back to their automation, and
             try:         # leave every other override in the set alone (song.re_enable_automation would not)
                 l["param"].re_enable_automation()
@@ -2378,11 +2382,21 @@ def _automate(song, p, ctrl):
             lead = max(state["periods"]) if state["periods"] else _TICK_S * song.tempo / 60.0
             _AUTOMATE["tick_beats"] = round(lead, 4)
             if state["phase"] == "seek":
-                song.start_playing()
-                song.current_song_time = max(0.0, a - 4.0)  # one bar of pre-roll
+                lom.play_from(song, max(0.0, a - 4.0))  # one bar of pre-roll
                 for l in lanes:
                     l["param"].value = value_at(l["curve"], a)
-                state["phase"], state["last"] = "wait", None  # Live moves the playhead on its next tick
+                state["phase"], state["last"] = "settle", None  # Live moves the playhead on its next tick
+                state["jumped"] = False
+            elif state["phase"] == "settle":
+                # Recording where Live happens to play would write the plan over other bars: check, jump once, refuse
+                off = lom.played_elsewhere(song, now, max(0.0, a - 4.0))
+                if off and state["jumped"]:
+                    raise RuntimeError("%s (window %s): nothing was recorded there" % (
+                        off, lom.bars_text(song, a, max(b, a + 4.0))))
+                if off:
+                    song.current_song_time, state["jumped"], state["last"] = max(0.0, a - 4.0), True, None
+                else:
+                    state["phase"] = "wait"
             elif state["phase"] == "wait":
                 if now >= a - 0.5:
                     song.record_mode = True

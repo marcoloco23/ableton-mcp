@@ -1758,7 +1758,8 @@ def transport(song, p, ctrl):
         if float(p["position_bar"]) < 1:
             raise ValueError("position_bar is 1 or later")
         beat, position = lom.beat_of(song, p["position_bar"]), float(p["position_bar"])
-        todo.append(lambda: setattr(song, "current_song_time", beat))
+        # Live starts at its insert marker: stopped, or about to play, the marker goes to the bar too (lom.seek)
+        todo.append(lambda: lom.seek(song, beat, marker=bool(p.get("play")) or not song.is_playing))
     if p.get("locator"):
         cue = lom.find(list(song.cue_points), p["locator"], "locator")
         if song.is_playing:
@@ -1766,6 +1767,8 @@ def transport(song, p, ctrl):
                                "position_bar")
         position = lom.bar_of(song, cue.time)
         todo.append(cue.jump if hasattr(cue, "jump") else lambda: setattr(song, "current_song_time", cue.time))
+        if hasattr(song, "start_time"):
+            todo.append(lambda: setattr(song, "start_time", cue.time))  # so a play starts at the locator
     if p.get("launch_quantization") is not None:
         has("clip_trigger_quantization", "launch_quantization")
         q = _pick(LAUNCH_Q, p["launch_quantization"], "launch quantization")
@@ -2710,6 +2713,23 @@ def _meter_check(song, rows, job, a, b):
             row["why"] = why[row["name"]]
 
 
+def _all_silent(song, rows, job, a, b):
+    """Every track, group and return read silent while the arrangement has unmuted clips in the bars: the sentence
+    saying so with the bars Live played, else None. Silence there is the measurement's fault until shown otherwise
+    (7.12.2026: Live played bar 157 for bars 77-80 and every track came back "silent")."""
+    if any(any(job["l"][k]) or any(job["r"][k]) for k, (_, row) in enumerate(rows) if row["kind"] != "master"):
+        return None
+    with_clips = [t.name for t in song.tracks if not _on(t, "mute") and any(
+        c.start_time < b - 1e-6 and c.end_time > a + 1e-6 and not getattr(c, "muted", False) for c in _clips(t))]
+    if not with_clips:
+        return None
+    return ("every track read silent, yet the arrangement has clips in bars %s (%s): Live played bars %s, asked for "
+            "bars %s. Not a list of silent tracks: check Back to Arrangement, the audio engine and what played"
+            % (lom.bars_text(song, a, b), _listed("'%s'" % n for n in with_clips[:4])
+               + (" and %d more" % (len(with_clips) - 4) if len(with_clips) > 4 else ""),
+               lom.bars_text(song, *job["played"]) if job["played"] else "(none)", lom.bars_text(song, a, b)))
+
+
 def meters(song, p, ctrl):
     """action start | status | stop.
 
@@ -2717,9 +2737,12 @@ def meters(song, p, ctrl):
     every meter while the playhead is inside them (and the beat before); returns at once. Refused while anything is
     soloed, while the transport plays inside or past the bars (playing before them, it follows: samples as Live plays
     through the bars and touches nothing, as follow does), while Live's loop would turn back before the bars, and
-    while a meters or automate job runs. tracks are only checked to exist, before anything plays. Afterwards the
-    transport is stopped and the playhead and loop switch are put back (with follow, nothing was touched), and a
-    track in a loud group that read silent is checked against the set (_meter_check).
+    while a meters or automate job runs. tracks are only checked to exist, before anything plays. Live is started
+    at the pre-roll bar by its insert marker (lom.play_from) and checked to be there a tick later: elsewhere, it is
+    jumped once, and still elsewhere the job ends in an error ("Live played bar X, asked for bar Y"). Afterwards the
+    transport is stopped and the playhead, the insert marker and the loop switch are put back (with follow, nothing
+    was touched), and a track in a loud group that read silent is checked against the set (_meter_check). Bars that
+    gave no sample are an error, and every track silent over bars that hold clips is said in "all_silent".
     status: the state, and when the job has ended (done, stopped, error) every sample; a job that ran on a set
     closed since is not served (_same_set).
     stop: ends a running job now, puts everything back, and returns what it has.
@@ -2775,8 +2798,9 @@ def meters(song, p, ctrl):
     beats_s = 60.0 / song.tempo
     start = max(0.0, a - lom.beats_per_bar(song))
     span_s = ((b - min(now, a)) if follow else (b - start)) * beats_s
-    saved = {"playing": song.is_playing, "time": now, "loop": song.loop}
-    job = {"beats": [], "l": [[] for _ in rows], "r": [[] for _ in rows], "phase": "seek", "settle": 0}
+    saved = {"playing": song.is_playing, "loop": song.loop, "where": lom.where(song)}
+    job = {"beats": [], "l": [[] for _ in rows], "r": [[] for _ in rows], "phase": "seek", "jumped": False,
+           "played": None}
     master = song.master_track
 
     def sample():
@@ -2802,14 +2826,25 @@ def meters(song, p, ctrl):
         problems = []
         steps = [lambda: master.remove_output_meter_left_listener(on_meter)] if job.get("listening") else []
         if not follow:
-            steps += [song.stop_playing, lambda: setattr(song, "current_song_time", saved["time"]),
-                      lambda: setattr(song, "loop", saved["loop"])]
+            steps += [song.stop_playing, lambda: setattr(song, "loop", saved["loop"]),
+                      lambda: lom.put_back(song, ctrl, saved["where"])]
         for step in steps:  # each one on its own: one failing must not keep the others from running
             try:
                 step()
             except Exception as e:
                 problems.append(str(e))
         _METERS.update({"why": why, "error": error, "cleanup_errors": problems})
+        if job["played"]:
+            _METERS["played"] = lom.bars_text(song, *job["played"])
+        if not error and not job["beats"]:  # never a list of silent tracks from bars that did not play
+            _METERS["state"] = "error"
+            _METERS["error"] = error = "Live played bars %s, asked for bars %s: no meter was read inside them%s" % (
+                _METERS.get("played", "(none)"), _METERS["bars"], " (%s)" % why if why else "")
+        if not error:
+            try:
+                _METERS["all_silent"] = _all_silent(song, rows, job, a, b)
+            except Exception as e:
+                _METERS["check_error"] = "the all-silent check failed: %s" % e
         if not error:
             try:
                 _meter_check(song, rows, job, a, b)
@@ -2826,12 +2861,20 @@ def meters(song, p, ctrl):
                               % (_METERS["bars"], span_s + _MARGIN_S))
             if job["phase"] == "seek":
                 if not follow:
-                    song.start_playing()
-                    song.current_song_time = start
+                    lom.play_from(song, start)
                 job["phase"] = "settle"
             elif job["phase"] == "settle":  # Live moves the playhead on its next tick
-                job["phase"] = "sample"
+                off = None if follow else lom.played_elsewhere(song, t, start)
+                if off and job["jumped"]:
+                    job["played"] = [t, t]
+                    return finish(error="%s (one bar before bars %s): the bars were not measured"
+                                  % (off, _METERS["bars"]))
+                if off:  # not where it was asked to start: jump while it plays, and look again
+                    song.current_song_time, job["jumped"] = start, True
+                else:
+                    job["phase"] = "sample"
             else:
+                job["played"] = [job["played"][0] if job["played"] else t, t]
                 if not song.is_playing:
                     return finish("the transport stopped at bar %g" % lom.bar_of(song, t))
                 sample()
@@ -2865,7 +2908,7 @@ def _meters_view():
     out = {"state": m["state"], "bars": m["bars"], "tempo": m["tempo"], "beats_per_bar": m["beats_per_bar"],
            "follow": m["follow"],
            "samples": len(job["beats"]), "timeout_s": m["timeout_s"]}
-    for key in ("note", "warning", "why", "error", "cleanup_errors", "check_error"):
+    for key in ("note", "warning", "why", "error", "cleanup_errors", "check_error", "played", "all_silent"):
         if m.get(key):
             out[key] = m[key]
     if m["state"] != "running":

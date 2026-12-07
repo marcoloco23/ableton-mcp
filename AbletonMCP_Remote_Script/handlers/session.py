@@ -2,6 +2,8 @@
 
 from __future__ import absolute_import, print_function, unicode_literals
 
+from . import lom
+
 
 def get_session_info(song, ctrl=None):
     """Get information about the current session."""
@@ -267,7 +269,7 @@ def record_arrangement_clip(song, track_index, clip_index, start_time=0.0, ctrl=
 
         if getattr(track, "can_be_armed", False):
             track.arm = True
-        song.current_song_time = max(0.0, float(start_time))
+        lom.seek(song, max(0.0, float(start_time)))  # Live starts at its insert marker
         song.arrangement_overdub = True
         song.record_mode = True
         if not song.is_playing:
