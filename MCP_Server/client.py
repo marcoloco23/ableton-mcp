@@ -37,7 +37,7 @@ from MCP_Server.connection import AbletonError, NotSent, open_connection
 # dispatch._LONG gives 60 s (live_scenes, duplicate copying every clip, and live_warp, marker by marker, joined it
 # on 29.11.2026 after getting only 15 s here while Live worked on them longer). Keep the two tables alike.
 LONG = ("lom_batch", "live_batch", "get_project_overview", "live_overview", "live_audit", "live_heard", "live_track",
-        "live_notes_read", "live_notes_write", "live_clips", "live_load", "live_scenes", "live_warp")
+        "live_notes_read", "live_notes_write", "live_clips", "live_load", "live_scenes", "live_warp", "live_tracks")
 SCRIPT_LONG_S, SCRIPT_DEFAULT_S = 60.0, 10.0
 MARGIN_S = 5.0  # the socket waits this much longer than Live's main thread, so Live's own "Timeout" reply comes first
 
@@ -223,8 +223,59 @@ class Live:
         return self.call("live_scenes", action=action, scene=scene, name=name, response_format=response_format)
 
     def tracks(self, action: str, track: str | None = None, name: str | None = None, kind: str = "midi",
-               in_group: str | None = None) -> dict:
+               in_group: str | None = None, moves: list[dict] | None = None, dry_run: bool = False) -> dict:
+        """action "move" rebuilds `track` inside the group `in_group` (see _move); moves=[{"track", "in_group"}, …]
+        does several, each on its own."""
+        if action == "move":
+            return self._move(moves, track, in_group, dry_run)
         return self.call("live_tracks", action=action, track=track, name=name, kind=kind, in_group=in_group)
+
+    def _move(self, moves: list[dict] | None, track: str | None, in_group: str | None, dry_run: bool) -> dict:
+        """Tracks into groups, one Remote Script call a track (handlers/move.py: rebuilt in the group, every copied
+        property read back, the original deleted only when all read the same).
+
+        Arrangement automation is the one thing the Remote Script cannot see or copy, so the saved set is read
+        first (saved_set.lane_counts): a track with lanes there is refused; a track the file cannot answer for (the
+        set has unsaved changes, no file, or no track of that name) is moved with a warning that says so.
+        One move (track, in_group): a refusal raises, as from any other tool. A list: each move stands alone, and
+        the answer has a row per move, the refused ones with the reason."""
+        from MCP_Server import saved_set as S
+
+        single = moves is None
+        moves = [{"track": track, "in_group": in_group}] if single else list(moves)
+        if not moves or any(not isinstance(m, dict) or not m.get("track") or not m.get("in_group") for m in moves):
+            raise ValueError('move needs track and in_group, or moves=[{"track": ..., "in_group": ...}, ...]')
+        try:
+            saved = S.lane_counts(self)
+            lanes, doubt = saved["lanes"], saved["note"]
+        except Exception as e:  # no file, no journal, a file that does not parse: the lanes are unknown, not none
+            lanes, doubt = {}, f"the saved set could not be read: {e}"
+        rows = []
+        for m in moves:
+            name = str(m["track"])
+            key = next((k for k in lanes if k == name), None) or next((k for k in lanes if k.lower() == name.lower()), None)
+            try:
+                if key and lanes[key]:
+                    raise S.Refused(
+                        f"'{key}' was not moved into '{m['in_group']}', nothing was changed: it has {lanes[key]} "
+                        "arrangement automation lane(s) in the saved set (live_automation lists them), and Live's "
+                        "API can neither read nor copy them. To get it there, move it by hand: drag it into the group.")
+                row = self.call("live_tracks", action="move", track=name, in_group=m["in_group"], dry_run=dry_run or None)
+            except (AbletonError, S.Refused) as e:
+                if single:
+                    raise
+                rows.append({"track": name, "group": m["in_group"], "moved": False, "refused": str(e)})
+                continue
+            unknown = doubt or (None if key else "the saved set has no track of that name")
+            if unknown:
+                row.setdefault("warnings", []).append(
+                    f"arrangement automation could not be ruled out ({unknown}): Live showed none on the track, and "
+                    "any there was is not carried over")
+            rows.append(row)
+        if single:
+            return rows[0]
+        return {"action": "move", "moved": [r["track"] for r in rows if r.get("moved")],
+                "not_moved": [r["track"] for r in rows if not r.get("moved")], "results": rows}
 
     def transport(self, play: bool | None = None, position_bar: float | None = None, loop_bars: str | None = None,
                   loop: bool | None = None, tempo: float | None = None, metronome: bool | None = None,

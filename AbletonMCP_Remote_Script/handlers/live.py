@@ -1633,14 +1633,35 @@ def scenes(song, p, ctrl):
     return {"action": action, "scene": number, "scenes": _scenes(song)}
 
 
-def tracks(song, p, ctrl):
-    """create | duplicate | delete | rename tracks, by name.
+def create_in_group(song, kind, group):
+    """A new `kind` track inside `group` (a group track), just before the group's last track: a new track joins the
+    group of the track it is inserted before, and right after a group's last track it lands outside the group (as
+    seen in Live, 19.11.2026). Checked: a track Live put elsewhere is deleted again and the error says where."""
+    ts = list(song.tracks)
+    if not getattr(group, "is_foldable", False):
+        raise ValueError("'%s' is not a group track" % group.name)
+    inside = [k for k, t in enumerate(ts) if getattr(t, "is_grouped", False) and t.group_track == group]
+    at = inside[-1] if inside else ts.index(group) + 1
+    {"midi": song.create_midi_track, "audio": song.create_audio_track}[kind](at)
+    new = list(song.tracks)[at]
+    if not (getattr(new, "is_grouped", False) and new.group_track == group):
+        where = "in '%s'" % new.group_track.name if getattr(new, "is_grouped", False) else "outside any group"
+        song.delete_track(at)
+        raise RuntimeError("Live put the new track %s, not in '%s'; it was deleted again. Duplicating a "
+                           "track in the group (live_tracks duplicate) puts the copy there" % (where, group.name))
+    return new
 
-    Live's API cannot group tracks, and a new track joins the group of the track it is inserted
-    before: right after a group's last track it lands outside the group (as seen in Live, 19.11.2026).
-    So create with in_group inserts it just before the group's last track, then checks Live put it
-    there; if not, the new track is deleted again and the error says where it went."""
+
+def tracks(song, p, ctrl):
+    """create | duplicate | delete | rename | move tracks, by name.
+
+    Live's API has no call that groups or moves a track. create with in_group makes the new track inside the group
+    (create_in_group); move rebuilds an existing track inside a group and deletes the original once every copied
+    property reads the same (handlers/move.py)."""
     action, name = p.get("action"), p.get("name")
+    if action == "move":
+        from . import move
+        return move.move(song, p, ctrl)
     if action == "create":
         kind, group = p.get("kind", "midi"), None
         if kind == "return":
@@ -1648,25 +1669,15 @@ def tracks(song, p, ctrl):
                 raise ValueError("a return track cannot go in a group")
             song.create_return_track()
             new = list(song.return_tracks)[-1]
+        elif p.get("in_group"):
+            if p.get("track"):
+                raise ValueError("give track (create after it) or in_group (create in that group), not both")
+            new = create_in_group(song, kind, lom.find(list(song.tracks), p["in_group"], "track"))
         else:
             ts = list(song.tracks)
-            if p.get("in_group"):
-                if p.get("track"):
-                    raise ValueError("give track (create after it) or in_group (create in that group), not both")
-                group = lom.find(ts, p["in_group"], "track")
-                if not getattr(group, "is_foldable", False):
-                    raise ValueError("'%s' is not a group track" % group.name)
-                inside = [k for k, t in enumerate(ts) if getattr(t, "is_grouped", False) and t.group_track == group]
-                at = inside[-1] if inside else ts.index(group) + 1
-            else:
-                at = ts.index(lom.track(song, p["track"])) + 1 if p.get("track") else len(ts)
+            at = ts.index(lom.track(song, p["track"])) + 1 if p.get("track") else len(ts)
             {"midi": song.create_midi_track, "audio": song.create_audio_track}[kind](at)
             new = list(song.tracks)[at]
-            if group is not None and not (getattr(new, "is_grouped", False) and new.group_track == group):
-                where = "in '%s'" % new.group_track.name if getattr(new, "is_grouped", False) else "outside any group"
-                song.delete_track(at)
-                raise RuntimeError("Live put the new track %s, not in '%s'; it was deleted again. Duplicating a "
-                                   "track in the group (live_tracks duplicate) puts the copy there" % (where, group.name))
         if name:
             new.name = name
         return dict({"action": action, "track": new.name, "kind": kind}, **_group(new))
@@ -1690,7 +1701,7 @@ def tracks(song, p, ctrl):
         else:
             song.delete_track(list(song.tracks).index(t))
         return {"action": action, "track": gone}
-    raise ValueError("action is create, duplicate, delete or rename, not '%s'" % action)
+    raise ValueError("action is create, duplicate, delete, rename or move, not '%s'" % action)
 
 
 # Song.clip_trigger_quantization as Live's Launch Quantization menu lists it (LOM: 0 None … 13 1/32)
