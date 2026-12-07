@@ -15,6 +15,7 @@ Usage:
     live.automate(lanes, wait=True)                  # starts the pass and polls until it is done
     live.save()                                      # Cmd+S, confirmed by the set's own .als on disk
     live.lom("get", path="tracks", fields=["name"])
+    live.stack("https://splice.com/sounds/stacks/share/...")  # a Splice Stack in as the stack; reports what is missing
     live.send_command("lom_get", {"path": "tempo"})  # code written for a raw AbletonConnection takes a Live too
 
 Methods are named like the MCP tools without "live_" and take the same arguments; they return Live's answer as
@@ -292,6 +293,13 @@ class Live:
         if stop:
             raise RuntimeError(stop)
         return result
+
+    def stack(self, url: str, scene: str | int = "GROOVE A", allow_missing: bool = False,
+              dry_run: bool = False) -> dict:
+        """A Splice Stack into the set, layer by layer as it sounds on Splice (MCP_Server/stack.py)."""
+        from MCP_Server import stack as S
+
+        return S.bring(self, url, scene=scene, allow_missing=allow_missing, dry_run=dry_run)
 
     def clip_envelope(self, target: str, scene: str | int, points: list, shape: str = "linear",
                       clear: bool = False) -> dict:

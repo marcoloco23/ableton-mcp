@@ -565,6 +565,32 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         """
         return out(run(lambda: live.load(track, item, scene=scene, bar=bar, clip=clip)))
 
+    @mcp.tool(annotations=ToolAnnotations(title="Bring a Splice Stack in", readOnlyHint=False, destructiveHint=False,
+                                          idempotentHint=False, openWorldHint=True))
+    def live_stack(ctx: Context, url: str, scene: str | int = "GROOVE A", allow_missing: bool = False,
+                   dry_run: bool = False) -> str:
+        """A Splice Stack into the open set as it sounds on Splice, in one call. url is the stack's share link.
+
+        Reads the share page (name, BPM, key; per layer its file, type, bars, pitch offset, volume, mute) and
+        finds each layer's file by name under ~/Splice, ~/Music/Samples and the Samples folder next to the
+        saved set. A layer not on disk is listed under "missing" with its asset uuid, and then nothing in Live
+        is changed: each costs a Splice credit, so ask Marc, download and call again (it never downloads;
+        allow_missing=True loads the layers that are there). dry_run=True reads and plans only.
+
+        Then: tempo and scale from the stack; an audio track per layer, named by role (DRUM LOOP, SHAKER LOOP /
+        PERC LOOP, BASS LOOP, CHORD LOOP, MUSIC LOOP, SYNTH LOOP, LEAD LOOP, VOX LOOP, FX LOOP; an existing
+        track of that name with no clip is used, a second one is "CHORD LOOP 2") in its template group, output
+        straight to SUB LIMITER, fader -6 dB; the file in `scene` with the layer's pitch, warp and loop on, clip
+        gain 20·log10(volume), warp mode Beats (unpitched) or Complex Pro, muted when the layer is. Each clip's
+        loop length is then read back against the layer's bars; "check" names any that differs. Returns the
+        stack's name, bpm and key, a row per layer (track, file, pitch, gain, bars_ok) and "missing".
+
+        Examples:
+          live_stack("https://splice.com/sounds/stacks/share/house/light-maybe/98ab3f55-...", dry_run=True)
+          live_stack("https://splice.com/sounds/stacks/share/house/light-maybe/98ab3f55-...", scene="GROOVE A")
+        """
+        return out(run(lambda: live.stack(url, scene=scene, allow_missing=allow_missing, dry_run=dry_run)))
+
     @mcp.tool(annotations=_write("Draw automation into a Session clip", destructive=True, idempotent=True))
     def live_clip_envelope(ctx: Context, target: str, scene: str | int, points: list[list[float | str]],
                            shape: Literal["linear", "hold"] = "linear", clear: bool = False) -> str:
