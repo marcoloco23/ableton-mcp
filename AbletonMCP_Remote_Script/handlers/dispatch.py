@@ -1342,6 +1342,11 @@ def _preview_job(song, job):
         import os
         if not os.path.isfile(str(job.get("item"))):
             raise ValueError("no such file: %s" % job.get("item"))
+    if name == "live_tracks" and job.get("action") == "move":
+        from . import move
+        r = move.move(song, dict(job, dry_run=True), None)  # raises with the reason when it cannot be moved exactly
+        return "move %s into %s: %d arrangement clips, %d session clips, devices %s" % (
+            r["track"], r["group"], r["arrangement_clips"], r["session_clips"], r["devices"])
     if name == "live_notes_write":
         live._midi_track(song, job["track"])
         n = len(job.get("notes") or [])
@@ -1439,9 +1444,10 @@ def _simpler_region(song, p, ctrl):
 
 
 # Jobs that can outlast the usual 10 s on Live's main thread (a big set, a browser scan, many clips). live_scenes
-# (duplicate copies every clip) and live_warp (marker by marker) ran past 10 s on 29.11.2026 (W1.2c).
+# (duplicate copies every clip) and live_warp (marker by marker) ran past 10 s on 29.11.2026 (W1.2c). live_tracks:
+# a move copies every clip and device of a track in one call (96 arrangement clips on one track, 8.12.2026).
 _LONG = ("lom_batch", "live_batch", "get_project_overview", "live_overview", "live_audit", "live_heard", "live_track",
-         "live_notes_read", "live_notes_write", "live_clips", "live_load", "live_scenes", "live_warp")
+         "live_notes_read", "live_notes_write", "live_clips", "live_load", "live_scenes", "live_warp", "live_tracks")
 
 
 def timeout(command_type):
@@ -1474,6 +1480,13 @@ def is_modifying(command_type):
 
 def _by_action(table, default="edit", missing=None, key="action"):
     return lambda p: table.get(p.get(key, missing), default)
+
+
+def _tracks_category(p):
+    """live_tracks by action. A move makes a track and deletes the original (its dry run only reads)."""
+    if p.get("action") == "move":
+        return None if p.get("dry_run") else {"structure", "delete"}
+    return {"delete": "delete", "create": "structure", "duplicate": "structure"}.get(p.get("action"), "edit")
 
 
 def _transport_category(p):
@@ -1547,7 +1560,7 @@ _CATEGORY = {
     "live_overview": None, "live_audit": None, "live_heard": None, "live_track": None, "live_set": _set_category,
     "live_batch": _batch_category, "live_notes_read": None, "live_notes_write": "edit",
     "live_clips": _clips_category,
-    "live_tracks": _by_action({"delete": "delete", "create": "structure", "duplicate": "structure"}),
+    "live_tracks": _tracks_category,
     "live_transport": _transport_category,
     "live_locators": _by_action({"list": None, "delete": "delete"}, missing="list"),
     "live_load": "structure",

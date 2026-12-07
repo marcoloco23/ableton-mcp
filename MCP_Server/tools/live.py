@@ -32,7 +32,8 @@ INSTRUCTIONS = """Ableton Live, the set that is open right now. Conventions ever
 - Session view: name the scene, or give its number (1 is the top scene). With scene=, the notes tools read and write
   that slot's clip, its bars counted from the clip's start; live_scenes lists them, live_clips("to_arrangement") copies them.
 - New tracks go where they belong with live_tracks("create", in_group=...): Live puts a track created after a group's
-  last track outside the group. "this clip" / "the knob I'm on" is live_focus; when the job is done, live_handback.
+  last track outside the group. A track already there goes into a group with live_tracks("move", track=..., in_group=...).
+  "this clip" / "the knob I'm on" is live_focus; when the job is done, live_handback.
 - Start with live_overview to know the set (its "audit" lines say what will trip the work up; live_audit adds the sidechain map;
   its "heard" line says what reaches the master at the playhead, live_heard for any bars or a scene, before any A/B or take),
   live_track to see one track's devices and settings. Use live_lom only for what no other tool covers.
@@ -428,27 +429,50 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
             return out(run(G.covered))
         return run(lambda: G.guide(device, role))
 
-    @mcp.tool(annotations=_write("Create, duplicate, delete or rename tracks", destructive=True, idempotent=False))
-    def live_tracks(ctx: Context, action: Literal["create", "duplicate", "delete", "rename"], track: str | None = None,
-                    name: str | None = None, kind: Literal["midi", "audio", "return"] = "midi",
-                    in_group: str | None = None) -> str:
-        """Create, duplicate, delete or rename a track by name.
+    @mcp.tool(annotations=_write("Create, duplicate, delete, rename or move tracks", destructive=True, idempotent=False))
+    def live_tracks(ctx: Context, action: Literal["create", "duplicate", "delete", "rename", "move"],
+                    track: str | None = None, name: str | None = None,
+                    kind: Literal["midi", "audio", "return"] = "midi", in_group: str | None = None,
+                    moves: list[dict[str, str]] | None = None, dry_run: bool = False) -> str:
+        """Create, duplicate, delete or rename a track by name, or move one into a group.
 
         create makes a `kind` track named `name`, right after `track` (or at the end); with in_group
-        (a group track's name) instead, inside that group, so it can route to the group's bus. Live's API
-        cannot group tracks, and a track created after a group's last track lands outside it, so the new
-        track goes just before the group's last track and is checked: if Live put it elsewhere it is
-        deleted again and the error says where. duplicate copies `track`
-        with its devices and clips, the copy named `name`, right after it; delete removes `track`;
-        rename names `track` `name`. A created or copied track that sits in a group reports it as group.
-        Routing and mixer settings are in live_set.
+        (a group track's name) instead, inside that group, so it can route to the group's bus: a track
+        created after a group's last track lands outside it, so the new track goes just before the
+        group's last track and is checked: if Live put it elsewhere it is deleted again and the error
+        says where. duplicate copies `track` with its devices and clips, the copy named `name`, right
+        after it; delete removes `track`; rename names `track` `name`. A created or copied track that
+        sits in a group reports it as group. Routing and mixer settings are in live_set.
+
+        move puts `track` into the group `in_group`. Live's API has no move, so the track is rebuilt:
+        a new track in the group (before its last track) gets the arrangement clips, session clips,
+        devices (order, names, on/off, every parameter) and mixer (volume, pan, sends, output and input
+        as they were, monitor, mute, solo, arm, colour); then every copied property is read back against
+        the original. All the same: the original is deleted and the new track takes its name
+        ("moved": true, "checked": how many properties). Any difference: the copy is deleted, the
+        original stays untouched, and "differences" lists them ("moved": false). It is exact or not done,
+        so it refuses, before anything is made: while Live plays; a track with an instrument, plug-in,
+        rack or any device other than EQ Eight, Utility, Phaser-Flanger, Auto Filter (sidechain off),
+        Compressor, Limiter, Reverb, Echo (a fresh Simpler exposes 63 of the source's 83 parameters;
+        Delay, Saturator and Glue Compressor keep switches outside their parameters); a track with
+        automation (Live's API cannot read or copy arrangement lanes: the saved set's lanes are checked
+        too, and a set with unsaved changes gets a warning that they could not be ruled out); clips with
+        envelopes; a frozen track; a track another track takes its input from, plays into or is keyed
+        by. The error names the device or reason and says "move it by hand: drag it into the group".
+        moves=[{"track": ..., "in_group": ...}, ...] moves several in one call, each on its own: the
+        answer has a row per move, a refused one with its reason, and the others are still moved.
+        dry_run=True only says whether each can be moved and what would be copied. Needs allow.delete.
 
         Examples:
           live_tracks("duplicate", track="BASS MID", name="BASS MID 2")
           live_tracks("create", kind="audio", track="DRUMS", name="RESAMPLE")
           live_tracks("create", kind="audio", in_group="🥁 DRUMS", name="TOP CLAP")   -> {"group": "🥁 DRUMS", ...}
           live_tracks("rename", track="Audio 3", name="TOPS")
+          live_tracks("move", track="TOP CLAP", in_group="🥁 DRUMS")   -> {"moved": true, "checked": 212, ...}
+          live_tracks("move", moves=[{"track": "SHAKER", "in_group": "🥁 DRUMS"}, {"track": "PAD", "in_group": "🎹 MUSIC"}])
         """
+        if action == "move":
+            return out(run(lambda: live.tracks("move", track=track, in_group=in_group, moves=moves, dry_run=dry_run)))
         return out(call("live_tracks", action=action, track=track, name=name, kind=kind, in_group=in_group))
 
     @mcp.tool(annotations=_write("Transport, tempo, loop and song settings", destructive=False, idempotent=True))

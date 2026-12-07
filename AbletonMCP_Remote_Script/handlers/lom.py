@@ -623,7 +623,8 @@ def _outside_group(song, path, args):
         mine = new.group_track if getattr(new, "is_grouped", False) else None
         if group is not None and not (mine is not None and mine == group):
             return ("the new track is outside '%s' (Live groups a new track with the one it is inserted before); "
-                    "live_tracks(\"create\", in_group=\"%s\") puts it inside" % (group.name, group.name))
+                    "live_tracks(\"create\", in_group=\"%s\") puts it inside, live_tracks(\"move\") brings "
+                    "an existing track in" % (group.name, group.name))
     except Exception:
         return None
     return None

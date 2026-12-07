@@ -1,5 +1,6 @@
 """A small fake of Live's object model: enough Song, tracks, devices, parameters, clips and
 notes to run the Remote Script's handlers without Live."""
+import copy
 import math
 import os
 import random
@@ -80,10 +81,43 @@ EQ_TYPES = ["High Pass 48dB", "High Pass 12dB", "Low Shelf", "Bell", "Notch", "H
 
 def eq_eight():
     """EQ Eight as Live 12.4 names it (read 21.11.2026): band types "High Pass 48dB" … "Low Pass 48dB", Q is "1 Q A"."""
-    return Device("EQ Eight", [Param("1 Filter Type A", items=EQ_TYPES), Param("1 Frequency A", hz),
-                               Param("1 Gain A", lambda v: "%.1f dB" % (v * 30 - 15)),
-                               Param("1 Q A", lambda v: "%.2f" % (0.1 + v * 17.9))],
-                  class_name="Eq8")
+    d = Device("EQ Eight", [Param("1 Filter Type A", items=EQ_TYPES), Param("1 Frequency A", hz),
+                            Param("1 Gain A", lambda v: "%.1f dB" % (v * 30 - 15)),
+                            Param("1 Q A", lambda v: "%.2f" % (0.1 + v * 17.9))],
+               class_name="Eq8")
+    d.global_mode, d.oversample, d.edit_mode = 0, False, 0  # Eq8Device: Stereo / L/R / M/S, Oversampling, curve A / B
+    return d
+
+
+def utility():
+    """Utility as Live 12.4 names it: the gain is "Output"."""
+    return Device("Utility", [Param("Stereo Width", lambda v: "%.0f %%" % (v * 100), hi=4.0, value=1.0),
+                              Param("Bass Mono", items=["Off", "On"]), Param("Output", db, value=0.5),
+                              Param("Mute", items=["Off", "On"])], class_name="StereoGain")
+
+
+class Item:
+    """A browser item: a folder with children, or something that loads."""
+
+    def __init__(self, name, children=(), loadable=True):
+        self.name, self.children, self.is_loadable, self.is_folder = name, list(children), loadable, bool(children)
+
+
+class Browser:
+    """Live's browser, its stock audio effects only. load_item puts a fresh device (its default values) on the
+    selected track, after the selected device, at once: what a real set did for EQ Eight, Phaser-Flanger and
+    Utility (8.12.2026). devices: {browser name: a function making the device}."""
+
+    def __init__(self, song, devices):
+        self.song, self.makes, self.loaded = song, dict(devices), []
+        self.audio_effects = Item("Audio Effects", [Item(n) for n in self.makes])
+
+    def load_item(self, item):
+        t, d = self.song.view.selected_track, self.makes[item.name]()
+        after = getattr(self.song.view, "selected_device", None)
+        at = t.devices.index(after) + 1 if after in t.devices else len(t.devices)
+        t.devices.insert(at, d)
+        self.loaded.append(item.name)
 
 
 class Note:
@@ -146,6 +180,20 @@ class Clip:
     @property
     def has_envelopes(self):
         return bool(getattr(self, "envelopes", {}))
+
+    def copied(self, at=None):
+        """The clip Live makes of this one (duplicate_clip_to_arrangement, duplicate_clip_to): everything it holds,
+        at `at` for an arrangement copy (a real set, 8.12.2026: position, length, loop, markers, gain, pitch, warp
+        and name came across exactly, also onto another track). Its envelopes stay behind: a copy lost its device
+        envelopes on 7.11.2026."""
+        new = copy.copy(self)
+        new.notes = [copy.copy(n) for n in self.notes]
+        new.__dict__.pop("envelopes", None)
+        if hasattr(self, "real"):
+            new.real, new.calls = [list(m) for m in self.real], []
+        if at is not None:
+            new.start_time, new.end_time = at, at + self.end_time - self.start_time
+        return new
 
     def get_notes_extended(self, from_pitch, pitch_span, from_time, time_span):
         return [n for n in self.notes if from_pitch <= n.pitch < from_pitch + pitch_span
@@ -256,6 +304,7 @@ class Mixer:
         self.volume, self.panning = Param("Track Volume", db, value=0.5), Param("Track Panning", pan, lo=-1.0)
         self.panning.value = 0.0
         self.sends = [Param(n, db) for n in sends]
+        self.crossfade_assign, self.panning_mode = 1, 0  # no crossfader side, stereo pan
 
 
 class Track:
@@ -264,6 +313,7 @@ class Track:
         self.has_audio_input, self.has_midi_input = audio, not audio
         self.is_foldable = self.is_grouped = self.is_frozen = False
         self.group_track = None
+        self.fold_state, self.color = 0, 0
         self.mute = self.solo = self.arm = False
         self.mixer_device = Mixer(sends)
         self.available_output_routing_types = [Routing(n) for n in ("Master", "Sends Only", "🎸 BASS")]
@@ -290,8 +340,8 @@ class Track:
         self.arrangement_clips.sort(key=lambda c: c.start_time)
 
     def duplicate_clip_to_arrangement(self, clip, at):
-        self.arrangement_clips.append(Clip(clip.name, at, at + clip.end_time - clip.start_time,
-                                           [Note(n.pitch, n.start_time, n.duration, n.velocity) for n in clip.notes]))
+        """A copy of `clip` at `at`: a clip of this track, a session clip, or a clip of another track."""
+        self.arrangement_clips.append(clip.copied(at))
 
     def delete_clip(self, clip):
         self.arrangement_clips.remove(clip)
@@ -328,6 +378,10 @@ class Slot:
 
     def delete_clip(self):
         self.clip = None
+
+    def duplicate_clip_to(self, slot):
+        """This slot's clip into another slot, of this track or another."""
+        slot.clip = self.clip.copied()
 
 
 class Scene:
@@ -367,6 +421,7 @@ class Song:
         for r in self.return_tracks:
             r.can_be_armed = False
         self.view = types.SimpleNamespace(selected_track=None, selected_device=None)
+        self.deleted = []  # the tracks delete_track took, in order
         self.view.select_device = lambda d: setattr(self.view, "selected_device", d)
 
     @property
@@ -421,6 +476,7 @@ class Song:
         after = self.tracks[i] if i < len(self.tracks) else None
         if after is not None and after.is_grouped:
             t.is_grouped, t.group_track = True, after.group_track
+        t.clip_slots = [Slot() for _ in self.scenes]
         return t
 
     def duplicate_track(self, i):
@@ -428,7 +484,7 @@ class Song:
         self.tracks.insert(i + 1, Track(t.name + " copy", t.devices, t.arrangement_clips))
 
     def delete_track(self, i):
-        del self.tracks[i]
+        self.deleted.append(self.tracks.pop(i))
 
     def set_or_delete_cue(self):
         here = [c for c in self.cue_points if c.time == self.current_song_time]
@@ -472,10 +528,16 @@ class Song:
 
 
 class Ctrl:
-    """Runs a scheduled step at once, like Live's next tick."""
+    """Runs a scheduled step at once, like Live's next tick. With a browser, application() has it."""
+
+    def __init__(self, browser=None):
+        self.browser = browser
 
     def schedule_message(self, ticks, fn):
         fn()
+
+    def application(self):
+        return types.SimpleNamespace(browser=self.browser)
 
 
 class Transport(Ctrl):

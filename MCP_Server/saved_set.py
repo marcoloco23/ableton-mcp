@@ -818,6 +818,23 @@ def lanes(conn, prefix: str | None = None, tolerance: float = 0.5, prefs: Path |
             "lanes": out, "skipped": skipped}
 
 
+def lane_counts(conn, prefs: Path | None = None) -> dict:
+    """How many arrangement automation lanes each track of the saved set holds, from the file alone (one read of
+    Live: the set's path). live_tracks("move") asks before it rebuilds a track, because the API can neither read
+    nor copy a lane. -> {"set", "state": "saved" | "unsaved", "note", "lanes": {track name: lanes}}; tracks sharing
+    a name count as the one with the most. Refused when the set has no file yet."""
+    path = Path(Live(conn).get("file_path")[0] or "")
+    if not path.is_file():
+        raise Refused("the set has no saved file")
+    counts: dict[str, int] = {}
+    for t in _el(_el(load(path), "LiveSet"), "Tracks"):
+        if t.tag in TRACK_TAGS:
+            name = t.find("Name/EffectiveName").get("Value")
+            counts[name] = max(counts.get(name, 0), len(t.findall("AutomationEnvelopes/Envelopes/AutomationEnvelope")))
+    why = unsaved(path, prefs)
+    return {"set": str(path), "state": "unsaved" if why else "saved", "note": why, "lanes": counts}
+
+
 STEP_BARS = 1 / 16.0  # two points closer than a 16th are a step: about one of Live's ticks, which none can draw
 LATE_BARS = 1 / 64.0  # a step recorded later than this after the plan's is heard late (inside the kick)
 EARLY_S = 0.25  # a live pass writes a step on the last tick before it, and Live draws it from the tick before: two

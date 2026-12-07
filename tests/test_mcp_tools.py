@@ -133,3 +133,21 @@ def test_saved_set_jobs_go_to_the_saved_set_and_a_refusal_reads_as_the_tool_erro
         call(m, "live_automate", lanes=lanes, saved=True)
     call(m, "live_automate", lanes=lanes)
     assert conn.sent == [("automate", {"lanes": lanes})]  # the recording route is unchanged
+
+
+def test_live_tracks_move_goes_through_the_clients_move(monkeypatch):
+    """One move or a list: the saved set's lanes first, then a call a track; a refusal is the tool's error."""
+    from MCP_Server import saved_set
+
+    monkeypatch.setattr(saved_set, "lane_counts", lambda conn: {"lanes": {"CLAP": 0, "PAD": 2}, "note": None})
+    conn = Conn({"moved": True, "track": "CLAP"})
+    m = tools_with(conn)
+    moves = [{"track": "CLAP", "in_group": "🥁 DRUMS"}, {"track": "PAD", "in_group": "🎹 MUSIC"}]
+    r = json.loads(call(m, "live_tracks", action="move", moves=moves)[0][0].text)
+    assert conn.sent == [("live_tracks", {"action": "move", "track": "CLAP", "in_group": "🥁 DRUMS"})]
+    assert (r["moved"], r["not_moved"]) == (["CLAP"], ["PAD"])
+    assert "2 arrangement automation lane" in r["results"][1]["refused"]
+    with pytest.raises(ToolError, match="drag it into the group"):
+        call(m, "live_tracks", action="move", track="PAD", in_group="🎹 MUSIC")
+    call(m, "live_tracks", action="delete", track="Audio 3")  # the other actions are one command, as before
+    assert conn.sent[-1] == ("live_tracks", {"action": "delete", "track": "Audio 3", "kind": "midi"})
