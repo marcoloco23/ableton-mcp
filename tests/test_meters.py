@@ -386,3 +386,76 @@ def test_a_job_cut_short_by_a_reopen_does_not_block_the_next_one(song_and_live):
     assert dispatch.execute("live_meters", {"action": "status"}, other, again)["state"] == "done"
     live_.run()  # a tick of the old job, if Live ever ran it, finds it gone and stops
     assert dispatch.execute("live_meters", {"action": "status"}, other, again)["state"] == "done"
+
+
+# -- Live starts at its insert marker, not at the playhead (7.12.2026: bars 77-80 asked, bar 157 played, all "silent")
+
+def test_the_bars_asked_for_play_wherever_the_insert_marker_sat_and_marker_and_playhead_are_put_back(song_and_live):
+    song, live_ = song_and_live
+    song.start_time = 624.0  # bar 157, past the bars
+    s, _ = measure(song, live_)
+    assert s["state"] == "done" and s["beats_measured"] == 16 and "KICK" in [r["name"] for r in s["tracks"]]
+    assert s["played"] == "2.12-7"  # from the pre-roll bar to the end of bar 6
+    assert (song.is_playing, song.current_song_time, song.start_time) == (False, 6.0, 624.0)
+
+
+def test_a_live_that_starts_somewhere_else_is_jumped_to_the_bars_once(song_and_live):
+    song, live_ = song_and_live
+    play = song.start_playing
+    song.start_playing = lambda: (play(), setattr(song, "start_time", 624.0))  # the marker is not obeyed
+    s, _ = measure(song, live_)
+    assert s["state"] == "done" and s["beats_measured"] == 16
+    assert (song.current_song_time, song.start_time) == (6.0, 0.0)
+
+
+def test_a_live_that_plays_other_bars_is_an_error_saying_which_never_a_list_of_silent_tracks():
+    class PlaysElsewhere(Song):
+        def tick(self):
+            Song.tick(self)
+            if self.is_playing:
+                self.current_song_time = max(self.current_song_time, 624.0)
+
+    k = Track("KICK", audio=True)
+    song = PlaysElsewhere([k], [])
+    song.current_song_time = 6.0
+    live_ = MeterTransport(song, {k: lambda t: (0.0, 0.0) if t > 600 else kick(t)})
+    try:
+        start(song, live_)
+        live_.run()
+        view = dispatch.execute("live_meters", {"action": "status"}, song, live_)
+        assert view["state"] == "error"
+        assert view["error"].startswith("Live played bar 157")
+        assert "asked for bar 2 (one bar before bars 3-6)" in view["error"]
+        assert (song.is_playing, song.current_song_time) == (False, 6.0)
+        with pytest.raises(M.MetersError, match="Live played bar 157.*asked for bar 2"):
+            M.run(Conn(song, live_), "3-6", sleep=lambda s: live_.run())
+    finally:
+        live._METERS.clear()
+
+
+def test_bars_that_gave_no_sample_are_an_error_with_the_bars_played(song_and_live):
+    song, live_ = song_and_live
+    song.current_song_time, song.is_playing, song.loop = 0.0, True, False
+    start(song, live_)  # follows: Live plays before the bars
+    f = live_.meters[song.tracks[3]]
+    live_.meters[song.tracks[3]] = lambda t: (setattr(song, "current_song_time", 700.0) if 2.0 <= t < 3.0 else None) or f(t)
+    live_.run()
+    view = dispatch.execute("live_meters", {"action": "status"}, song, live_)
+    assert view["state"] == "error" and view["error"].startswith("Live played bars ")
+    assert "asked for bars 3-6: no meter was read inside them" in view["error"]
+
+
+def test_every_track_silent_over_bars_that_hold_clips_is_a_warning_not_a_list_of_silent_tracks(grouped_set):
+    song, live_ = grouped_set
+    live_.meters[song.tracks[0]] = lambda t: (0.0, 0.0)  # the group reads silent too
+    s, _ = measure(song, live_)
+    assert s["silent"] == [] and s["all_silent"].startswith(
+        "every track read silent, yet the arrangement has clips in bars 3-6 ('KICK', 'CLAP'): Live played bars 2.")
+    assert s["all_silent"].endswith("asked for bars 3-6. Not a list of silent tracks: check Back to Arrangement, the "
+                                    "audio engine and what played")
+    text = M.render(s)
+    assert "Warning: every track read silent, yet the arrangement has clips in bars 3-6" in text and "Silent:" not in text
+    for t in song.tracks:
+        t.arrangement_clips = []  # nothing to play there: silence is the answer
+    s, _ = measure(song, live_)
+    assert "all_silent" not in s and "KICK" in s["silent"]

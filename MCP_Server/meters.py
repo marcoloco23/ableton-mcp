@@ -197,7 +197,9 @@ def analyse(raw: dict, tracks: list[str] | None = None, kick: str | None = None)
     unreliable = {r["name"]: r["unreliable"] for r in quiet if r.get("unreliable")}
     out.update({"silent_why": why} if why else {})
     out.update({"unreliable": unreliable} if unreliable else {})
-    out.update({k: raw[k] for k in ("note", "check_error") if raw.get(k)})
+    out.update({k: raw[k] for k in ("note", "check_error", "played", "all_silent") if raw.get(k)})
+    if raw.get("all_silent"):  # Live says the silence is the measurement's: no list of silent tracks to act on
+        out["silent"] = []
     return out
 
 
@@ -311,6 +313,8 @@ def render(s: dict) -> str:
         lines.append(f"Note: {s['note']}.")
     if s.get("warning"):
         lines.append(f"Warning: {s['warning']}")
+    if s.get("all_silent"):
+        lines.append(f"Warning: {s['all_silent']}.")
     if s.get("kick"):
         lines.append(f"Kicks from {s['kick']['track']}: {s['kick']['kicks']}.")
     width = min(32, max([_cols("  " * r["depth"] + r["name"]) for r in s["tracks"]] + [10]))

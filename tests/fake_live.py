@@ -355,6 +355,7 @@ class Song:
         self.signature_numerator, self.signature_denominator = 4, 4
         self.tempo, self.loop, self.loop_start, self.loop_length = 124.0, True, 0.0, 32.0
         self.current_song_time, self.is_playing, self.metronome, self.record_mode = 0.0, False, False, False
+        self.start_time, self._starts, self._stopped_at = 0.0, False, None  # the arrangement's insert marker, beats
         self.session_automation_record, self.song_length = False, 1024.0
         self.back_to_arranger = self.arrangement_overdub = self.session_record = False
         self.history, self.future = [], []  # undo steps, each an (undo, redo) pair
@@ -437,7 +438,19 @@ class Song:
             self.cue_points.append(Cue("", self.current_song_time))
 
     def start_playing(self):
-        self.is_playing = True
+        """As Live (7.12.2026, a real set): playback starts at the insert marker (start_time), not at
+        current_song_time, and on Live's next tick: a playhead set in the tick that starts is lost (asked for bar 77,
+        Live played bar 157, where the marker sat)."""
+        self.is_playing, self._starts, self._stopped_at = True, True, None
+
+    def tick(self):
+        """The start of one of Live's ticks: a start or a stop asked for since the last one takes hold. A stopped
+        playhead stays where playback stopped, whatever was set in the tick that stopped it (7.12.2026: the meters
+        job left it there; that this is the mechanism is UNCONFIRMED)."""
+        if self._starts:
+            self.current_song_time, self._starts = self.start_time, False
+        if self._stopped_at is not None:
+            self.current_song_time, self._stopped_at = self._stopped_at, None
 
     def stop_all_clips(self, quantized=1):
         """Unquantized (0), every Session clip stops at once; quantized, Live stops them on the next launch."""
@@ -453,7 +466,9 @@ class Song:
                 prm.re_enable_automation()
 
     def stop_playing(self):
-        self.is_playing = False
+        if self.is_playing:
+            self._stopped_at = self.current_song_time
+        self.is_playing, self._starts = False, False
 
 
 class Ctrl:
@@ -486,6 +501,7 @@ class Transport(Ctrl):
             limit -= 1
             self.tick_no += 1
             song = self.song
+            song.tick()
             if song.is_playing:
                 song.current_song_time += self.advance()
             due = [q for q in self.queue if q[0] <= self.tick_no]
@@ -552,6 +568,7 @@ class MeterTransport(Transport):
             limit -= 1
             self.tick_no += 1
             song = self.song
+            song.tick()
             for _ in range(self.SUB):
                 if song.is_playing:
                     song.current_song_time += self.STEP / self.SUB

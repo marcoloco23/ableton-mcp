@@ -297,6 +297,55 @@ def bar_of(song, beat):
     return round(beat / beats_per_bar(song) + 1.0, 6)
 
 
+def seek(song, beat, marker=True):
+    """The playhead at beat. Live's start_playing starts at the arrangement's insert marker (Song.start_time, beats),
+    not at current_song_time: a playhead set and played in one go played from wherever the marker sat (7.12.2026:
+    asked for bar 77, Live played bar 157 and the meters read silence past the END locator). So the marker goes
+    to beat too, unless marker is False (a jump while Live plays leaves the user's marker alone)."""
+    if marker and hasattr(song, "start_time"):
+        song.start_time = beat
+    song.current_song_time = beat
+
+
+def play_from(song, beat):
+    """Play from beat, exactly: the insert marker and the playhead are put there, then Live starts."""
+    seek(song, beat)
+    song.start_playing()
+
+
+def where(song):
+    """The playhead and the insert marker, for put_back."""
+    return {"time": song.current_song_time, "start_time": getattr(song, "start_time", None)}
+
+
+def put_back(song, ctrl, saved):
+    """After a job that played: the playhead and the insert marker as where() read them. Done now and once more
+    two ticks later, unless Live plays again by then: a playhead set in the tick that stops the transport was left
+    where playback stopped (7.12.2026; that Live applies the stop a tick later is UNCONFIRMED)."""
+    def put():
+        if saved.get("start_time") is not None:
+            song.start_time = saved["start_time"]
+        song.current_song_time = saved["time"]
+
+    def again():
+        try:
+            if not song.is_playing:
+                put()
+        except Exception:
+            pass  # the set was closed in between
+
+    put()
+    ctrl.schedule_message(2, again)
+
+
+def played_elsewhere(song, t, start):
+    """Live plays at t after a start asked for at start: None when that is the bar asked for or the one after
+    (a start takes a tick or two), else the sentence for the error."""
+    if start - 0.01 <= t <= start + beats_per_bar(song):
+        return None
+    return "Live played bar %g, asked for bar %g" % (round(bar_of(song, t), 2), round(bar_of(song, start), 2))
+
+
 def bars_text(song, start, end):
     """[start, end) in beats as text. On bar lines: whole bars, the last one inclusive ("33-34" is two
     bars). Otherwise the start and end positions in bars, 2 decimals, end exclusive ("97-97.07")."""
