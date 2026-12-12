@@ -1139,7 +1139,7 @@ def write_notes(song, p, ctrl):
 
 # --- clips, scenes, tracks, transport, locators --------------------------------------------
 
-CLIP_ACTIONS = ("duplicate", "move", "delete", "mute", "unmute", "rename", "groove", "to_arrangement", "set")
+CLIP_ACTIONS = ("duplicate", "move", "delete", "mute", "unmute", "rename", "groove", "to_arrangement", "set", "cut")
 
 
 def _occupied(song, tracks, start, end, moving=()):
@@ -1150,10 +1150,53 @@ def _occupied(song, tracks, start, end, moving=()):
             and not any(c == m for m in moving)]
 
 
+def _split(song, t, c, at):
+    """Cut arrangement clip c on track t at song beat `at`, in place: c keeps [start, at), a copy holds [at, end)
+    playing the same audio or notes it played there. Live's API has no split (12.12.2026: three attempts with
+    markers broke Marc's vocal); what holds, measured on a real set: with looping off, an arrangement clip's
+    loop_end ends it where it stands and loop_start moves where it starts playing from without moving it. So the
+    right half is a copy, parked past the track's last clip, started `at - start` beats later and placed at `at`."""
+    if c.looping and (c.end_time - c.start_time) > (c.loop_end - c.loop_start) + 1e-6:
+        raise ValueError("'%s' on '%s' repeats its loop (%g beats in a %g-beat clip); consolidate it (Cmd+J) "
+                         "before cutting" % (c.name, t.name, c.loop_end - c.loop_start, c.end_time - c.start_time))
+    if not getattr(c, "is_midi_clip", False) and not c.warping:
+        raise ValueError("'%s' on '%s' is not warped: its clip time is seconds, not beats; warp it before cutting"
+                         % (c.name, t.name))
+    start, end = c.start_time, c.end_time
+    c.looping = False
+    offset = c.loop_start + (at - start)
+    park = max(x.end_time for x in _clips(t)) + 16.0
+    t.duplicate_clip_to_arrangement(c, park)
+    right = [x for x in _clips(t) if abs(x.start_time - park) < 1e-6][0]
+    right.loop_start = offset
+    c.loop_end = offset
+    t.duplicate_clip_to_arrangement(right, at)
+    t.delete_clip([x for x in _clips(t) if abs(x.start_time - park) < 1e-6][0])
+    halves = [x for x in _clips(t) if abs(x.start_time - start) < 1e-6 or abs(x.start_time - at) < 1e-6]
+    if not (any(abs(x.end_time - at) < 1e-6 for x in halves) and any(abs(x.end_time - end) < 1e-6 for x in halves)):
+        raise RuntimeError("cutting '%s' on '%s' at %s did not leave two clips meeting there; Cmd+Z undoes it"
+                           % (c.name, t.name, lom.bars_text(song, at, at)))
+
+
+def _cut(song, tracks, ranges):
+    """Take the bars in `ranges` out of every clip on `tracks`: clips crossing an edge are split there (_split),
+    the pieces inside deleted. The audio around each cut stays exactly where it played."""
+    removed = []
+    for t in tracks:
+        for start, end in ranges:
+            for edge in (start, end):
+                for c in [x for x in _clips(t) if x.start_time < edge - 1e-6 < x.end_time - 2e-6]:
+                    _split(song, t, c, edge)
+            for c in [x for x in _clips(t) if x.start_time >= start - 1e-6 and x.end_time <= end + 1e-6]:
+                removed.append("%s: '%s' %s" % (t.name, c.name, lom.bars_text(song, c.start_time, c.end_time)))
+                t.delete_clip(c)
+    return removed
+
+
 def clips(song, p, ctrl):
     """Act on arrangement clips that start in `bars` (overlap=true: that overlap them), or on the session clips
     in `scene`, on one track or every track: duplicate | move | delete | mute | unmute | rename | groove |
-    to_arrangement | set.
+    to_arrangement | set | cut (takes the bars out of the track's clips, splitting the ones that cross an edge).
 
     groove gives each clip the groove pool's `groove` ("none" takes it off); if Live refuses one clip,
     the clips before it get their old groove back. to_arrangement fills the arrangement `bars` with
@@ -1169,6 +1212,13 @@ def clips(song, p, ctrl):
         raise ValueError("action is %s, not '%s'" % (", ".join(CLIP_ACTIONS), action))
     tracks = [lom.track(song, p["track"])] if p.get("track") else list(song.tracks)
     where = "'%s'" % p["track"] if p.get("track") else "any track"
+    if action == "cut":
+        if not p.get("track") or not p.get("bars"):
+            raise ValueError("cut takes track and bars: the bars to take out, e.g. bars=\"31-32,35-36\"")
+        ranges = [lom.parse_bars(song, b.strip()) for b in str(p["bars"]).split(",") if b.strip()]
+        removed = _cut(song, tracks, ranges)
+        return {"action": action, "cut": [lom.bars_text(song, a, b) for a, b in ranges], "removed": removed,
+                "clips": ["'%s' %s" % (c.name, lom.bars_text(song, c.start_time, c.end_time)) for c in _clips(tracks[0])]}
     session = p.get("scene") is not None
     overlap = bool(p.get("overlap"))
     if action in ("duplicate", "move") and session:

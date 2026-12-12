@@ -334,7 +334,7 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
     @mcp.tool(annotations=_write("Edit clips", destructive=True, idempotent=False))
     def live_clips(ctx: Context,
                    action: Literal["duplicate", "move", "delete", "mute", "unmute", "rename", "groove",
-                                   "to_arrangement", "set"],
+                                   "to_arrangement", "set", "cut"],
                    bars: str | None = None, scene: str | int | None = None, track: str | None = None,
                    to_bar: int | None = None, times: int = 1, name: str | None = None,
                    groove: str | None = None, clip: dict[str, Any] | None = None, overlap: bool = False,
@@ -356,6 +356,11 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         duplicate, move and to_arrangement refuse to copy over clips already there, naming them, unless
         overwrite=True.
 
+        cut takes `bars` out of `track`'s arrangement clips, the way Cmd+E and delete do by hand: a clip crossing an
+        edge is split there, the pieces inside deleted, and every remaining piece plays exactly what it played before
+        (bars can list several ranges: "31-32,35-36"; a clip repeating a loop shorter than itself is refused:
+        consolidate first). The reply lists what went and the track's clips after.
+
         set changes `clip` properties on every chosen clip, all checked first, put back if Live refuses one, and
         each clip read back with where it now sounds: name; gain ("-3 dB"); pitch (semitones, "+2 st") and
         pitch_fine (cents); warp (on/off) and warp_mode ("Complex Pro", "Beats", ...); loop (on/off, or "1-4" in the
@@ -367,6 +372,7 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
           live_clips("duplicate", bars="1-8", to_bar=17, times=24)          -> every track's 8-bar loop over 17-208
           live_clips("to_arrangement", scene="DROP 1", bars="89-112", clear=True)   -> the DROP 1 scene over its section
           live_clips("delete", track="VOX", bars="97-104", overlap=True, ok_if_empty=True)
+          live_clips("cut", track="VOX", bars="31-32,35-36")              -> 2 bars on, 2 bars off, audio in place
           live_clips("set", track="VOX", bars="97", clip={"gain": "-3 dB", "pitch": -2, "warp_mode": "Complex Pro"})
           live_clips("set", track="PERC", scene="DROP 1", clip={"loop": "1-2"})
           live_clips("groove", track="CLOSED HAT", bars="1-208", groove="Swing MPC 3000 16ths 57")
