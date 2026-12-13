@@ -322,7 +322,7 @@ def test_overview_warns_first_when_the_repo_has_other_server_code(monkeypatch):
     tools.register(m, lambda: Conn({"live_overview": {"tempo": 124.0}}))
     r = asyncio.run(m.call_tool("live_overview", {}))
     body = json.loads(r[0][0].text if isinstance(r, tuple) else r[0].text)
-    assert list(body) == ["server", "tempo"]
+    assert list(body) == ["server", "changed_since_last_read", "tempo"]
     assert "restart the MCP server" in body["server"] and "aaaaaaa" in body["server"] and "bbbbbbb" in body["server"]
     assert tools.stale_server(started, ("c" * 40, "1" * 40)) is None  # a docs-only commit: same server tree
     monkeypatch.setattr(tools, "code_version", lambda root=None: started)

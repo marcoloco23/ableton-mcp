@@ -37,6 +37,8 @@ INSTRUCTIONS = """Ableton Live, the set that is open right now. Conventions ever
 - Start with live_overview to know the set (its "audit" lines say what will trip the work up; live_audit adds the sidechain map;
   its "heard" line says what reaches the master at the playhead, live_heard for any bars or a scene, before any A/B or take),
   live_track to see one track's devices and settings. Use live_lom only for what no other tool covers.
+- Marc works in Live between turns: live_overview's "changed_since_last_read" (or live_changes) says what he changed
+  since the last read; trust it over the earlier picture. live_seats maps who plays what before a track is added.
 - Before setting up a stock device (Simpler, Arpeggiator, Auto Filter, Echo …), live_device_guide gives its controls by
   name, starting values by role and its traps.
 """
@@ -142,6 +144,9 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         unused seats).
         "heard" says in one line how many tracks reach the master in the bar at the playhead
         and which play there unheard, and why (live_heard for any bars or a scene).
+        "changed_since_last_read" comes first: what Marc changed by hand since the last live_overview or
+        live_changes, one line each (live_changes says how); [] when nothing changed and on the first read of a set.
+        Dead seats and names that differ only in case join the audit lines (live_seats maps every seat).
 
         response_format "concise" gives clip bars as merged spans ("17-48, 65-208"); "detailed" lists each
         clip by name and bars, plus pan and sends per track.
@@ -149,12 +154,71 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         Examples:
           live_overview()                              -> what plays in BREAK, which tracks are muted
           live_overview(response_format="detailed")    -> every clip's name and bars
+          live_overview()  -> {"changed_since_last_read": ["D Kick: sample KICK.wav → HOLD DA PHONE KICK.wav",
+                                                            "track added: DRUM BUS"], "audit": [...], "tempo": 128.0, ...}
         """
         result = call("live_overview", response_format=response_format)
+        if isinstance(result, dict):
+            result = with_changes(result)
         stale = stale_server()
         if stale and isinstance(result, dict):
             result = {"server": stale, **result}  # first, at the head
         return out(result)
+
+    def with_changes(result: dict) -> dict:
+        """The overview with changed_since_last_read at its head and the seat map's audit lines, from one
+        live_snapshot read. A Remote Script without live_snapshot (not deployed yet) says so in the line."""
+        from MCP_Server import snapshot as S
+
+        try:
+            snap = live.snapshot()
+            changed = S.changes(snap)["changes"]
+            seat_lines = S.audit_lines(S.seats(snap))
+        except Exception as e:
+            return {"changed_since_last_read": [f"not read: {e}"], **result}
+        if seat_lines:
+            audit = result.get("audit", []) + seat_lines
+            head = [k for k in ("warning", "soloed", "audit") if k in result]
+            result = {**{k: result[k] for k in head}, "audit": audit,
+                      **{k: v for k, v in result.items() if k not in head}}
+        return {"changed_since_last_read": changed, **result}
+
+    # read-only in Live; it keeps its snapshot on disk, so a second call says only what changed since the first
+    @mcp.tool(annotations=ToolAnnotations(title="What changed since the last read", readOnlyHint=True,
+                                          destructiveHint=False, idempotentHint=False, openWorldHint=False))
+    def live_changes(ctx: Context) -> str:
+        """What changed in the open set since the last live_overview or live_changes, one plain line per change, then
+        this read is stored for the next (~/.config/ableton-mcp/snapshots/<set file>.json; Live is only read).
+        Call it at the start of a turn when Marc may have worked in Live: sample swaps in a Simpler, mute and solo,
+        volume, output, devices added, removed or reordered, tracks added, removed, renamed or moved into a group,
+        Session clips added, removed or changed per scene, arrangement clip counts, audio files, scenes, tempo,
+        returns. first_read is true on the first read of a set file (it only stores; changes is []).
+
+        Examples:
+          live_changes()  -> {"set": "Groove.als", "first_read": false, "changes": [
+                                "D Kick: sample KICK.wav → HOLD DA PHONE KICK.wav", "D Hihat Closed 1: unmuted",
+                                "track added: DRUM BUS", "VINYL DRUMS: clip 'Vinyl' in GROOVE A removed"]}
+        """
+        return out(run(live.changes))
+
+    @mcp.tool(annotations=_read("Who sits in which seat"))
+    def live_seats(ctx: Context, group: str | None = None) -> str:
+        """The seat map of a group (nested groups included) or the whole set, one row per track: role guessed from its
+        name and samples (kick, clap, snare, hat, open hat, perc, loop, bass, music, vocal, fx, bus, ? when nothing
+        says), what it plays (Simpler samples, else its instrument, else its audio files), muted, the scenes it has a
+        Session clip in, arrangement clips yes/no, output. flags: unmuted tracks of one role playing in one scene
+        (info, not an error: a layer, or one too many?), dead seats (muted, no clip anywhere), empty seats (an
+        instrument, no clip anywhere: use it before adding a track), names equal ignoring case. Read-only; run it
+        before adding a track or a sound, so a seat that is already there is used.
+
+        Examples:
+          live_seats(group="🥁 DRUMS")  -> {"seats": [{"track": "D Kick", "role": "kick", "plays": "KICK.wav",
+                                            "scenes": ["GROOVE A"], "arrangement": true, "output": "🥁 DRUMS"}, ...],
+                                           "flags": [{"check": "same role",
+                                                      "text": "3 hats play in GROOVE A: HH 1, HH 2, HAT LOOP (...)"}]}
+          live_seats()                  -> every track in the set
+        """
+        return out(run(lambda: live.seats(group)))
 
     @mcp.tool(annotations=_read("Audit the set before work"))
     def live_audit(ctx: Context) -> str:

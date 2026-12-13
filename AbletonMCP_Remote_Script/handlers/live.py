@@ -661,6 +661,56 @@ def overview(song, p, ctrl):
     })
 
 
+# --- snapshot: the set in a few facts per track, for "what changed since I last looked" -------------
+#
+# 13.12.2026: Marc swapped Simpler samples, muted tracks and added seats by hand between turns, and the assistant
+# worked on from its last read. The MCP server keeps the previous snapshot and diffs it (MCP_Server/snapshot.py);
+# this only reads, in one round trip.
+
+def _base(path):
+    return str(path or "").replace("\\", "/").rsplit("/", 1)[-1]
+
+
+def _simpler_samples(t):
+    """The file name of every Simpler's sample on t, racks included, in order ("" for an empty Simpler)."""
+    out = []
+    for d in _all_devices(t.devices):
+        if getattr(d, "class_name", "") == "OriginalSimpler":
+            sample = getattr(d, "sample", None)
+            out.append(_base(getattr(sample, "file_path", "")) if sample is not None else "")
+    return out
+
+
+def snapshot(song, p, ctrl):
+    """Read-only: per track its name, kind, group, mute, solo, volume as shown, output, device names in order, its
+    first instrument, each Simpler's sample file name, the Session clips as [scene number (1 the top one), name,
+    bars], how many arrangement clips, and the audio clips' file names; the scene names, tempo, file and returns."""
+    bpb = lom.beats_per_bar(song)
+    tracks = []
+    for t in song.tracks:
+        session, files = [], set()
+        for k, sl in enumerate(getattr(t, "clip_slots", [])):
+            if sl.has_clip:
+                c = sl.clip
+                session.append([k + 1, c.name, round(float(getattr(c, "length", 0.0)) / bpb, 2)])
+                if getattr(c, "is_audio_clip", False):
+                    files.add(_base(getattr(c, "file_path", "")))
+        arrangement = _clips(t)
+        files.update(_base(getattr(c, "file_path", "")) for c in arrangement if getattr(c, "is_audio_clip", False))
+        instrument = next((d.name for d in t.devices if getattr(d, "type", 0) == INSTRUMENT), None)
+        tracks.append({"name": t.name, "kind": _kind(t),
+                       "group": t.group_track.name if getattr(t, "is_grouped", False) else None,
+                       "mute": _on(t, "mute"), "solo": _on(t, "solo"),
+                       "volume": lom.shown(t.mixer_device.volume), "output": _route(t, "output_routing_type"),
+                       "devices": [d.name for d in t.devices], "instrument": instrument,
+                       "samples": _simpler_samples(t), "session": session, "arrangement": len(arrangement),
+                       "files": sorted(f for f in files if f)})
+    return {"set": str(getattr(song, "file_path", "") or ""), "tempo": song.tempo,
+            "scenes": [s.name for s in song.scenes], "tracks": tracks,
+            "returns": [{"name": r.name, "mute": _on(r, "mute"), "volume": lom.shown(r.mixer_device.volume),
+                         "devices": [d.name for d in r.devices]} for r in song.return_tracks]}
+
+
 # --- heard: what reaches the master ---------------------------------------------------------
 #
 # "In the set" is not "heard". The CLAP stayed muted through four A/B rounds, the Stank Face demo went up with

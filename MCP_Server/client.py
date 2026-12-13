@@ -10,6 +10,8 @@ Usage:
     from MCP_Server.client import Live
     live = Live()                                    # its own connection to Live (localhost:9877)
     live.overview()["sections"]
+    live.changes()["changes"]                        # what changed since the last read: "D Kick: unmuted"
+    live.seats("🥁 DRUMS")["flags"]                  # "3 hats play in GROOVE A: …", dead and empty seats
     live.locators("set", bar=21, name="GROOVE A")    # returns once Live has put the locator down
     live.meters("49-64")["tracks"]                   # plays the bars, polls, returns the analysed levels
     live.automate(lanes, wait=True)                  # starts the pass and polls until it is done
@@ -36,8 +38,9 @@ from MCP_Server.connection import AbletonError, NotSent, open_connection
 # The Remote Script's own waits when it has no script_info to tell them (before the handshake shipped): the jobs
 # dispatch._LONG gives 60 s (live_scenes, duplicate copying every clip, and live_warp, marker by marker, joined it
 # on 29.11.2026 after getting only 15 s here while Live worked on them longer). Keep the two tables alike.
-LONG = ("lom_batch", "live_batch", "get_project_overview", "live_overview", "live_audit", "live_heard", "live_track",
-        "live_notes_read", "live_notes_write", "live_clips", "live_load", "live_scenes", "live_warp", "live_tracks")
+LONG = ("lom_batch", "live_batch", "get_project_overview", "live_overview", "live_audit", "live_snapshot", "live_heard",
+        "live_track", "live_notes_read", "live_notes_write", "live_clips", "live_load", "live_scenes", "live_warp",
+        "live_tracks")
 SCRIPT_LONG_S, SCRIPT_DEFAULT_S = 60.0, 10.0
 MARGIN_S = 5.0  # the socket waits this much longer than Live's main thread, so Live's own "Timeout" reply comes first
 
@@ -147,6 +150,24 @@ class Live:
 
     def audit(self) -> dict:
         return self.call("live_audit")
+
+    def snapshot(self) -> dict:
+        """The set in a few facts per track (Remote Script live_snapshot, read-only); changes and seats read it."""
+        return self.call("live_snapshot")
+
+    def changes(self) -> dict:
+        """What changed since the last stored read of this set, in plain lines; stores this read
+        (MCP_Server/snapshot.py). The first read of a set only stores."""
+        from MCP_Server import snapshot as S
+
+        return S.changes(self.snapshot())
+
+    def seats(self, group: str | None = None) -> dict:
+        """One row per track (of a group, or the whole set): role, what it plays, muted, scenes, arrangement, output;
+        then the flags (MCP_Server/snapshot.py). Stores nothing."""
+        from MCP_Server import snapshot as S
+
+        return S.seats(self.snapshot(), group)
 
     def heard(self, bars: str | None = None, scene: str | int | None = None, tracks: list[str] | None = None) -> dict:
         return self.call("live_heard", bars=bars, scene=scene, tracks=tracks)

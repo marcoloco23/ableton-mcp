@@ -1190,6 +1190,10 @@ def _get_registry():
             "handler": live.audit,
             "modifying": True,
         },
+        "live_snapshot": {
+            "handler": live.snapshot,
+            "modifying": True,
+        },
         "live_heard": {
             "handler": live.heard,
             "modifying": True,
@@ -1446,8 +1450,9 @@ def _simpler_region(song, p, ctrl):
 # Jobs that can outlast the usual 10 s on Live's main thread (a big set, a browser scan, many clips). live_scenes
 # (duplicate copies every clip) and live_warp (marker by marker) ran past 10 s on 29.11.2026 (W1.2c). live_tracks:
 # a move copies every clip and device of a track in one call (96 arrangement clips on one track, 8.12.2026).
-_LONG = ("lom_batch", "live_batch", "get_project_overview", "live_overview", "live_audit", "live_heard", "live_track",
-         "live_notes_read", "live_notes_write", "live_clips", "live_load", "live_scenes", "live_warp", "live_tracks")
+_LONG = ("lom_batch", "live_batch", "get_project_overview", "live_overview", "live_audit", "live_snapshot", "live_heard",
+         "live_track", "live_notes_read", "live_notes_write", "live_clips", "live_load", "live_scenes", "live_warp",
+         "live_tracks")
 
 
 def timeout(command_type):
@@ -1557,7 +1562,7 @@ _CATEGORY = {
                                   missing="list"),
     "record_arrangement": {"record", "playback"}, "place_clips": "structure", "fill_session_gaps": "structure",
     "record_automation": {"record", "playback"},
-    "live_overview": None, "live_audit": None, "live_heard": None, "live_track": None, "live_set": _set_category,
+    "live_overview": None, "live_audit": None, "live_snapshot": None, "live_heard": None, "live_track": None, "live_set": _set_category,
     "live_batch": _batch_category, "live_notes_read": None, "live_notes_write": "edit",
     "live_clips": _clips_category,
     "live_tracks": _tracks_category,
@@ -1665,6 +1670,10 @@ _SERVER_ONLY = {
                    "MCP_Server.live_memory from Python",
     "live_device_guide": "live_device_guide reads docs/devices/ in the MCP server, not in Live: call the MCP tool, or "
                          "MCP_Server.device_guide from Python",
+    "live_changes": "live_changes runs in the MCP server (it diffs the snapshot stored there), not in Live: call the "
+                    "MCP tool, or MCP_Server.client.Live.changes from Python; live_snapshot is the read it diffs",
+    "live_seats": "live_seats runs in the MCP server, not in Live: call the MCP tool, or MCP_Server.client.Live.seats "
+                  "from Python; live_snapshot is the read it maps",
 }
 
 
