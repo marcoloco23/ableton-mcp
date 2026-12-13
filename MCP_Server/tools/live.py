@@ -334,7 +334,7 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
     @mcp.tool(annotations=_write("Edit clips", destructive=True, idempotent=False))
     def live_clips(ctx: Context,
                    action: Literal["duplicate", "move", "delete", "mute", "unmute", "rename", "groove",
-                                   "to_arrangement", "set", "cut"],
+                                   "to_arrangement", "set", "cut", "split"],
                    bars: str | None = None, scene: str | int | None = None, track: str | None = None,
                    to_bar: int | None = None, times: int = 1, name: str | None = None,
                    groove: str | None = None, clip: dict[str, Any] | None = None, overlap: bool = False,
@@ -360,6 +360,9 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         edge is split there, the pieces inside deleted, and every remaining piece plays exactly what it played before
         (bars can list several ranges: "31-32,35-36"; a clip repeating a loop shorter than itself is refused:
         consolidate first). The reply lists what went and the track's clips after.
+
+        split cuts every clip crossing the positions in `bars` ("69,85,93": bar starts; "96.75": a position) on `track`,
+        or on every track, Cmd+E at each line: nothing is deleted, each piece plays what it played.
 
         set changes `clip` properties on every chosen clip, all checked first, put back if Live refuses one, and
         each clip read back with where it now sounds: name; gain ("-3 dB"); pitch (semitones, "+2 st") and

@@ -1139,7 +1139,7 @@ def write_notes(song, p, ctrl):
 
 # --- clips, scenes, tracks, transport, locators --------------------------------------------
 
-CLIP_ACTIONS = ("duplicate", "move", "delete", "mute", "unmute", "rename", "groove", "to_arrangement", "set", "cut")
+CLIP_ACTIONS = ("duplicate", "move", "delete", "mute", "unmute", "rename", "groove", "to_arrangement", "set", "cut", "split")
 
 
 def _occupied(song, tracks, start, end, moving=()):
@@ -1212,6 +1212,17 @@ def clips(song, p, ctrl):
         raise ValueError("action is %s, not '%s'" % (", ".join(CLIP_ACTIONS), action))
     tracks = [lom.track(song, p["track"])] if p.get("track") else list(song.tracks)
     where = "'%s'" % p["track"] if p.get("track") else "any track"
+    if action == "split":
+        if not p.get("bars"):
+            raise ValueError("split takes bars: the positions to cut at, e.g. bars=\"69,85,93\" (a track, or every track)")
+        at = [lom.beat_of(song, float(b)) for b in str(p["bars"]).split(",") if str(b).strip()]
+        made = 0
+        for t in tracks:
+            for edge in at:
+                for c in [x for x in _clips(t) if x.start_time < edge - 1e-6 < x.end_time - 2e-6]:
+                    _split(song, t, c, edge)
+                    made += 1
+        return {"action": action, "at": [lom.bars_text(song, a, a) for a in at], "splits": made}
     if action == "cut":
         if not p.get("track") or not p.get("bars"):
             raise ValueError("cut takes track and bars: the bars to take out, e.g. bars=\"31-32,35-36\"")
