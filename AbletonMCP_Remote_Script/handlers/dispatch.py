@@ -1568,7 +1568,7 @@ _CATEGORY = {
     "live_tracks": _tracks_category,
     "live_transport": _transport_category,
     "live_locators": _by_action({"list": None, "delete": "delete"}, missing="list"),
-    "live_load": "structure",
+    "live_load": lambda p: {"structure", "delete"} if p.get("replace") else "structure",  # replace deletes the init plug-in
     "live_scenes": _by_action({"list": None, "create": "structure", "duplicate": "structure", "delete": "delete",
                                "fire": "playback"}, missing="list"),
     "live_clip_envelope": "edit", "live_warp": "edit", "live_meters": _meters_category, "simpler_region": "edit",

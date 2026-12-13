@@ -524,3 +524,95 @@ def test_scenes_duplicate_copies_every_clip_below_and_names_it(song):
 def test_scenes_duplicate_without_name_keeps_the_name(song):
     run(live.scenes, song, action="duplicate", scene="Groove")
     assert [s.name for s in song.scenes] == ["Intro", "Groove", "Groove"]
+
+
+# --- live_load: a plug-in preset (13.12.2026) ------------------------------------------------
+
+def serum_browser(song, later=None):
+    """Live's Plug-ins / VST3 / Xfer Records / Serum 2 as it listed a written .vstpreset on 13.12.2026: the plug-in
+    loadable and no folder, the preset of a subfolder directly below it. load_item puts Serum 2 first in the chain
+    (an instrument), at once or, with later, on a later tick (appended to later)."""
+    from types import SimpleNamespace
+    from fake_live import Item
+    serum = Item("Serum 2", [Item("HDP · BASS.vstpreset"), Item("Init.vstpreset")])
+    serum.is_folder = False
+    loaded = []
+
+    def load_item(it):
+        loaded.append(it.name)
+        t = song.view.selected_track
+        land = lambda: t.devices.insert(0, Device("Serum 2", type=1))
+        later.append(land) if later is not None else land()
+    browser = SimpleNamespace(plugins=Item("Plug-ins", [Item("VST3", [Item("Xfer Records", [serum])])]),
+                              load_item=load_item)
+    return SimpleNamespace(application=lambda: SimpleNamespace(browser=browser)), loaded
+
+
+def preset_file(tmp_path, name="HDP · BASS"):
+    f = tmp_path / "Presets" / "Xfer Records" / "Serum 2" / "Mac White HDP" / ("%s.vstpreset" % name)
+    f.parent.mkdir(parents=True)
+    f.write_bytes(b"VST3")
+    return str(f)
+
+
+def test_live_load_a_vstpreset_replaces_the_init_plugin_first_in_the_chain(song, tmp_path):
+    from types import SimpleNamespace
+    song.view = SimpleNamespace(selected_track=None, select_device=lambda d: None)
+    ctrl, loaded = serum_browser(song)
+    t = song.tracks[1]
+    init = t.devices[0]
+    r = live.load(song, {"track": "SERUM BASS", "item": preset_file(tmp_path), "replace": True}, ctrl)
+    assert loaded == ["HDP · BASS.vstpreset"]
+    assert r["loaded"] == "HDP · BASS.vstpreset" and r["plugin"] == "Serum 2" and r["replaced"] == 1
+    assert r["devices"] == ["Serum 2", "Saturator"] and init not in t.devices and "pending" not in r
+    assert song.view.selected_track is t and "left on 'SERUM BASS'" in r["selection"]
+
+
+def test_live_load_a_plugin_preset_by_its_browser_path_keeps_the_init_without_replace(song):
+    from types import SimpleNamespace
+    song.view = SimpleNamespace(selected_track=None, select_device=lambda d: None)
+    ctrl, loaded = serum_browser(song)
+    r = live.load(song, {"track": "SERUM BASS", "item": "plugins/VST3/Xfer Records/Serum 2/hdp · bass"}, ctrl)
+    assert loaded == ["HDP · BASS.vstpreset"] and r["devices"] == ["Serum 2", "Serum 2", "Saturator"]
+    assert "replaced" not in r
+
+
+def test_live_load_a_preset_that_is_not_listed_deletes_nothing(song, tmp_path):
+    from types import SimpleNamespace
+    song.view = SimpleNamespace(selected_track=None, select_device=lambda d: None)
+    ctrl, loaded = serum_browser(song)
+    with pytest.raises(LookupError, match="no preset 'NEW · PAD' under Plug-ins / VST3 / Xfer Records / Serum 2 "
+                                          "\\(there: 'HDP · BASS.vstpreset', 'Init.vstpreset'\\)"):
+        live.load(song, {"track": "SERUM BASS", "item": preset_file(tmp_path, "NEW · PAD"), "replace": True}, ctrl)
+    assert [d.name for d in song.tracks[1].devices] == ["Serum 2", "Saturator"] and loaded == []
+    with pytest.raises(ValueError, match="no such preset file"):
+        live.load(song, {"track": "SERUM BASS", "item": "/nowhere/Presets/X/Y/z.vstpreset"}, ctrl)
+    other = tmp_path / "loose.vstpreset"
+    other.write_bytes(b"VST3")
+    with pytest.raises(ValueError, match="not under it"):
+        live.load(song, {"track": "SERUM BASS", "item": str(other)}, ctrl)
+    with pytest.raises(LookupError, match="lists no 'Diva' under Plug-ins / VST3 / u-he"):
+        f = tmp_path / "Presets" / "u-he" / "Diva" / "Bass.vstpreset"
+        f.parent.mkdir(parents=True)
+        f.write_bytes(b"VST3")
+        live.load(song, {"track": "SERUM BASS", "item": str(f)}, ctrl)
+    with pytest.raises(ValueError, match="replace works for a plug-in preset"):
+        live.load(song, {"track": "SERUM BASS", "item": "EQ Eight", "replace": True}, ctrl)
+
+
+def test_live_load_a_plugin_that_lands_on_a_later_tick_says_pending(song, tmp_path):
+    from types import SimpleNamespace
+    song.view = SimpleNamespace(selected_track=None, select_device=lambda d: None)
+    later = []
+    ctrl, _ = serum_browser(song, later)
+    r = live.load(song, {"track": "SERUM BASS", "item": preset_file(tmp_path), "replace": True}, ctrl)
+    assert r["pending"] == 1 and r["devices"] == ["Saturator"]
+    later.pop()()
+    assert [d.name for d in song.tracks[1].devices] == ["Serum 2", "Saturator"]
+
+
+def test_live_load_with_replace_asks_the_policy_for_delete():
+    from handlers import dispatch
+    assert dispatch.categories("live_load", {"track": "A", "item": "x.vstpreset", "replace": True}) == {
+        "structure", "delete"}
+    assert dispatch.categories("live_load", {"track": "A", "item": "EQ Eight"}) == {"structure"}

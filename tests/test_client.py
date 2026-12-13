@@ -381,3 +381,26 @@ def test_the_heard_tool_goes_through_the_client_and_waits_long():
 def test_the_fallback_table_matches_the_scripts_own():
     from handlers import dispatch
     assert set(C.LONG) == set(dispatch._LONG)
+
+
+def test_live_load_of_a_plugin_preset_polls_until_it_lands(monkeypatch):
+    from MCP_Server import live_memory
+
+    monkeypatch.setattr(live_memory, "live_memory", lambda: None)
+    monkeypatch.setattr(live_memory, "runaway", lambda before: None)
+    pending = {"track": "D BASS", "loaded": "HDP · BASS.vstpreset", "plugin": "Serum 2", "devices": ["Saturator"],
+               "pending": 1, "replaced": 1}
+    conn = Conn({"live_load": dict(pending),
+                 "lom_get": [{"value": [{"name": "Saturator"}]},
+                             {"value": [{"name": "Serum 2"}, {"name": "Saturator"}]}]})
+    r = live_with(conn).load("D BASS", "/p/Presets/Xfer Records/Serum 2/HDP · BASS.vstpreset", replace=True)
+    assert r["devices"] == ["Serum 2", "Saturator"] and "pending" not in r
+    assert conn.sent[0][1]["replace"] is True
+    assert [(n, p) for n, p, _ in conn.sent[1:]] == [("lom_get", {"path": "tracks[D BASS].devices",
+                                                                   "fields": ["name"]})] * 2
+    plain = Conn({"live_load": {"devices": ["EQ Eight"]}})
+    live_with(plain).load("PAD", "EQ Eight")
+    assert plain.sent == [("live_load", {"track": "PAD", "item": "EQ Eight"}, 65.0)]  # no replace, no poll
+    conn = Conn({"live_load": dict(pending), "lom_get": {"value": [{"name": "Saturator"}]}})
+    with pytest.raises(TimeoutError, match="Live has not put 'Serum 2' on 'D BASS' 2 s after loading"):
+        live_with(conn).load("D BASS", "/p/x.vstpreset", replace=True, wait_s=2)

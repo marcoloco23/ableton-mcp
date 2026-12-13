@@ -649,7 +649,7 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
 
     @mcp.tool(annotations=_write("Load a device, plugin or preset", destructive=False, idempotent=False))
     def live_load(ctx: Context, track: str, item: str, scene: str | int | None = None, bar: float | None = None,
-                  clip: dict[str, Any] | None = None) -> str:
+                  clip: dict[str, Any] | None = None, replace: bool = False) -> str:
         """Load something onto a track.
 
         Without scene or bar: a device, plugin, preset or sample from Live's browser, at the end of the
@@ -657,6 +657,15 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
         exact name inside Live, searching the first few thousand items a few folders deep, or by any path
         or uri from live_browser_find. Returns the track's devices after loading. The selected track and device
         are put back afterwards, so Marc's view stays where it was.
+
+        A plug-in preset, so a plug-in arrives with its patch and not an init sound: item is the absolute path
+        of a .vstpreset under ~/Library/Audio/Presets/<Vendor>/<Plug-in>/ (Live lists it under Plug-ins / VST3 /
+        <Vendor> / <Plug-in>, a subfolder's files directly there), or a browser path
+        "plugins/VST3/<Vendor>/<Plug-in>/<preset>". replace=True first deletes the track's devices named like the
+        plug-in (the init instance), after the preset was found. The instrument lands first in the chain. Live
+        may add it a tick later: the call polls the track's devices for up to 5 s and returns the chain. The
+        selection stays on the track (the plug-in lands on whatever track is selected then). A hand-built .adv
+        wrapping a set's <PluginDevice> loads nothing: write a .vstpreset instead.
 
         With scene (name, or number from 1) or bar: item is the absolute path of an audio file, placed on
         an audio track as a new clip in that empty session slot, or in the arrangement starting at that bar.
@@ -669,8 +678,10 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
           live_load("KEYS", "app.browser.packs.children.11.children.2.children.0.children.3")   -> a pack preset, by its path
           live_load("PERC", "/Users/me/Splice/perc_loop_126.wav", scene="DROP 1", clip={"pitch_coarse": -2, "warping": True})
           live_load("VOX", "/Users/me/Stems/vox_chop.wav", bar=97, clip={"name": "Vox chop"})
+          live_load("D BASS", "/Users/me/Library/Audio/Presets/Xfer Records/Serum 2/Mac White HDP/HDP · BASS.vstpreset",
+                    replace=True)   -> Serum 2 with that patch, in place of the init Serum 2
         """
-        return out(run(lambda: live.load(track, item, scene=scene, bar=bar, clip=clip)))
+        return out(run(lambda: live.load(track, item, scene=scene, bar=bar, clip=clip, replace=replace)))
 
     @mcp.tool(annotations=ToolAnnotations(title="Bring a Splice Stack in", readOnlyHint=False, destructiveHint=False,
                                           idempotentHint=False, openWorldHint=True))
