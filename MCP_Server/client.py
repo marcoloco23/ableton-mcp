@@ -352,12 +352,18 @@ class Live:
         return listed
 
     def load(self, track: str, item: str, scene: str | int | None = None, bar: float | None = None,
-             clip: dict | None = None) -> dict:
+             clip: dict | None = None, replace: bool = False, wait_s: float = 5.0) -> dict:
         """live_load, stopped with an error when Live's memory runs away after it (26.11.2026: a kept rack ran Live
-        to ~167 GB and took the Mac down)."""
+        to ~167 GB and took the Mac down). A plug-in preset (a .vstpreset path or 'plugins/...') can land on a later
+        tick: the reply then says "pending" (the chain's length before) and this polls the track's devices for up to
+        wait_s until the plug-in is there, raising TimeoutError when it is not. replace=True first deletes the
+        track's plug-in of the same name (an init instance)."""
         before = live_memory.live_memory()
         try:
-            result = self.call("live_load", track=track, item=item, scene=scene, bar=bar, clip=clip)
+            result = self.call("live_load", track=track, item=item, scene=scene, bar=bar, clip=clip,
+                               replace=replace or None)
+            if "pending" in result:
+                result = self._landed(result, wait_s)
         except Exception as e:
             stop = live_memory.runaway(before)
             if stop:
@@ -366,6 +372,21 @@ class Live:
         stop = live_memory.runaway(before)
         if stop:
             raise RuntimeError(stop)
+        return result
+
+    def _landed(self, result: dict, wait_s: float) -> dict:
+        """Poll a track's devices until its chain is longer than result["pending"] (a plug-in preset landed)."""
+        path, deadline = f"tracks[{result['track']}].devices", self._clock() + wait_s
+        names = result.get("devices", [])
+        while len(names) <= result["pending"]:
+            if self._clock() >= deadline:
+                raise TimeoutError(f"Live has not put '{result.get('plugin')}' on '{result['track']}' {wait_s:g} s "
+                                   f"after loading '{result.get('loaded')}'; its devices: {names}. Read the track "
+                                   "before loading again")
+            self._sleep(0.25)
+            names = [d["name"] for d in self.call("lom_get", path=path, fields=["name"])["value"]]
+        result = dict(result, devices=names)
+        result.pop("pending")
         return result
 
     def stack(self, url: str, scene: str | int = "GROOVE A", allow_missing: bool = False,

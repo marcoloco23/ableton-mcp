@@ -2632,14 +2632,118 @@ def warp(song, p, ctrl):
                  "markers": _marker_rows(_real_markers(clip))}, **where)
 
 
+# --- plug-in presets (13.12.2026) ----------------------------------------------------------------
+#
+# A Serum 2 (any VST3) patch: a .vstpreset under ~/Library/Audio/Presets/<Vendor>/<Plug-in>/ is listed by Live's
+# browser under Plug-ins / VST3 / <Vendor> / <Plug-in>, the files of subfolders directly below the plug-in, and
+# browser.load_item loads the plug-in with that state (verified on Serum 2, 13.12.2026). _browser_item never got
+# there: a plug-in is loadable and no folder, so neither _walk nor the index opens it. The load can land on a later
+# tick: the reply then says "pending" and the client polls the chain. A hand-built .adv wrapping the set's
+# <PluginDevice> loads nothing (load_item returns, no device appears): this is the route.
+
+PLUGIN_FORMATS = {".vstpreset": "VST3"}
+PLUGIN_SEARCH_DEPTH = 3  # preset folders below the plug-in, should Live not flatten them
+
+
+def _child(item, name):
+    want = name.lower()
+    return next((c for c in item.children if str(c.name).lower() == want), None)
+
+
+def _presets_below(item, depth=PLUGIN_SEARCH_DEPTH):
+    for c in item.children:
+        yield c
+        if depth > 1 and c.children:
+            for x in _presets_below(c, depth - 1):
+                yield x
+
+
+def _plugin_preset(ctrl, item):
+    """(browser item, plug-in name) for a plug-in preset: the absolute path of a .vstpreset under
+    .../Presets/<Vendor>/<Plug-in>/, or a browser path 'plugins/VST3/<Vendor>/<Plug-in>/<preset>'. None for any
+    other item."""
+    if os.path.isabs(item) and os.path.splitext(item)[1].lower() in PLUGIN_FORMATS:
+        if not os.path.isfile(item):
+            raise ValueError("no such preset file: %s" % item)
+        parts = os.path.normpath(item).split(os.sep)
+        at = max((i for i, x in enumerate(parts) if x == "Presets"), default=None)
+        if at is None or len(parts) - at < 4:
+            raise ValueError("Live lists plug-in presets from ~/Library/Audio/Presets/<Vendor>/<Plug-in>/; '%s' is "
+                             "not under it" % item)
+        vendor, plugin = parts[at + 1], parts[at + 2]
+        fmt = PLUGIN_FORMATS[os.path.splitext(item)[1].lower()]
+        root = _child(ctrl.application().browser.plugins, fmt)
+        if root is None:
+            raise LookupError("Live's browser has no Plug-ins / %s folder" % fmt)
+        holder = _child(root, vendor)
+        it = (_child(holder, plugin) if holder is not None else None) or _child(root, plugin)
+        where = "Plug-ins / %s / %s" % (fmt, vendor)
+        if it is None:
+            raise LookupError("Live's browser lists no '%s' under %s; is the plug-in installed and its format on in "
+                              "Live's Plug-Ins settings?" % (plugin, where))
+        where += " / " + plugin
+        name = os.path.splitext(parts[-1])[0]
+    elif item.lower().startswith("plugins/"):
+        parts = [x for x in item.split("/") if x]
+        if len(parts) < 3:
+            raise ValueError("a plug-in preset's browser path is 'plugins/<format>/<vendor>/<plug-in>/<preset>'")
+        it, where = ctrl.application().browser.plugins, "Plug-ins"
+        for part in parts[1:-1]:
+            nxt = _child(it, part)
+            if nxt is None:
+                raise LookupError("no '%s' under %s; there: %s" % (part, where, ", ".join(
+                    "'%s'" % c.name for c in list(it.children)[:20]) or "nothing"))
+            it, where = nxt, "%s / %s" % (where, part)
+        plugin, name = parts[-2], parts[-1]
+    else:
+        return None
+    want = PRESET.sub("", name).lower()
+    for c in _presets_below(it):
+        if c.is_loadable and PRESET.sub("", str(c.name)).lower() == want:
+            return c, plugin
+    there = [str(c.name) for c in list(it.children)[:12]]
+    raise LookupError("Live's browser lists no preset '%s' under %s (there: %s); Live lists a new file once its "
+                      "browser has rescanned the folder" % (name, where, ", ".join("'%s'" % n for n in there) or
+                                                            "nothing"))
+
+
+def _load_plugin_preset(song, t, p, ctrl, it, plugin):
+    """A plug-in preset onto t. replace=True first deletes t's devices named like the plug-in (an init instance),
+    by name; the preset was found before anything is deleted. Live puts the instrument first in the chain. The
+    selection stays on t: the plug-in may land on a later tick, on whatever track is selected then."""
+    replaced = 0
+    if p.get("replace"):
+        for i in reversed(range(len(t.devices))):
+            if str(t.devices[i].name) == plugin:
+                t.delete_device(i)
+                replaced += 1
+    select_track(song, t)
+    before = len(t.devices)
+    ctrl.application().browser.load_item(it)
+    out = {"track": t.name, "loaded": str(it.name), "plugin": plugin, "devices": [d.name for d in t.devices],
+           "selection": "left on '%s': a plug-in preset can land after this reply, on the selected track" % t.name}
+    if p.get("replace"):
+        out["replaced"] = replaced
+    if len(t.devices) <= before:
+        out["pending"] = before  # the chain's length before the load: the client polls until it is longer
+    return out
+
+
 def load(song, p, ctrl):
     """Load a device, plugin, preset or sample onto a track, at the end of its chain: Live inserts
     after the selected device, so the last device is selected first. With scene or bar, item is an
     audio file and becomes a new clip there (see _load_audio). The selected track and device are put
-    back afterwards: a load must not move Marc's view (W1.12)."""
+    back afterwards: a load must not move Marc's view (W1.12). A plug-in preset (a .vstpreset path, or
+    'plugins/...') goes through _load_plugin_preset; replace=True swaps out the plug-in already there."""
     t = lom.track(song, p["track"])
     if p.get("scene") is not None or p.get("bar") is not None:
         return _load_audio(song, t, p)
+    preset = _plugin_preset(ctrl, p["item"])
+    if preset is not None:
+        return _load_plugin_preset(song, t, p, ctrl, *preset)
+    if p.get("replace"):
+        raise ValueError("replace works for a plug-in preset (a .vstpreset path or 'plugins/...'); '%s' is not one"
+                         % p["item"])
     it = _browser_item(ctrl, p["item"])
     was_track = getattr(song.view, "selected_track", None)
     was_device = _selected_device(song, was_track)
