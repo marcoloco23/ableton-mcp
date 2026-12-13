@@ -48,3 +48,11 @@ def test_a_clip_repeating_a_shorter_loop_is_refused():
     vocal(song, ArrClip("loop", 112.0, 144.0, loop=(0.0, 8.0)))
     with pytest.raises(ValueError, match="consolidate"):
         live.clips(song, {"action": "cut", "track": "VOX", "bars": "31"}, Ctrl())
+
+
+def test_split_cuts_every_track_at_the_lines_and_deletes_nothing():
+    song = demo_song()
+    t = vocal(song, ArrClip("a", 112.0, 176.0, loop=(0.0, 64.0)))
+    r = live.clips(song, {"action": "split", "track": "VOX", "bars": "37,45"}, Ctrl())
+    assert layout(t) == [(112.0, 144.0, 0.0), (144.0, 176.0, 32.0)]
+    assert r["splits"] == 1
