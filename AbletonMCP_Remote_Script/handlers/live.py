@@ -1709,7 +1709,9 @@ def _scenes(song, detailed=False):
 
 
 def scenes(song, p, ctrl):
-    """list | create | duplicate | rename | fire | delete session scenes, by name or number (1 the top one).
+    """list | create | duplicate | copy_clips | rename | fire | delete session scenes, by name or number (1 the top one).
+    copy_clips copies `scene`'s clips into scene `to` slot by slot (tracks=[…] or except=[…] to choose; a filled
+    slot is kept unless replace=true).
     duplicate is Live's Duplicate Scene: a copy of `scene` with every clip, right below it, named `name`
     when given (Stank Face, 28.11.2026: six variants were rebuilt clip by clip for want of it)."""
     action = p.get("action", "list")
@@ -1734,13 +1736,35 @@ def scenes(song, p, ctrl):
         return {"action": action, "scene": number, "name": sc.name}
     elif action == "delete":
         song.delete_scene(number - 1)
+    elif action == "copy_clips":
+        # Marc 13.12.2026: GROOVE B needed GROOVE A's drums; the API copies slot to slot (ClipSlot.duplicate_clip_to)
+        to = lom.scene(song, p.get("to")) if p.get("to") is not None else None
+        if to is None or to is sc:
+            raise ValueError("copy_clips needs to: the scene to copy into (not the same scene)")
+        k_to = list(song.scenes).index(to)
+        want = [lom.track(song, n) for n in p["tracks"]] if p.get("tracks") else list(song.tracks)
+        skip = {lom.track(song, n) for n in (p.get("except") or [])}
+        copied, kept = [], []
+        for t in want:
+            if t in skip or not hasattr(t, "clip_slots"):
+                continue
+            src, dst = list(t.clip_slots)[number - 1], list(t.clip_slots)[k_to]
+            if not src.has_clip:
+                continue
+            if dst.has_clip and not p.get("replace"):
+                kept.append(t.name)
+                continue
+            src.duplicate_clip_to(dst)
+            copied.append(t.name)
+        return {"action": action, "from": number, "to": k_to + 1, "copied": copied,
+                "kept (slot not empty; replace=true overwrites)": kept}
     elif action == "duplicate":
         song.duplicate_scene(number - 1)
         if p.get("name"):
             list(song.scenes)[number].name = p["name"]
         return {"action": action, "scene": number + 1, "from": number, "scenes": _scenes(song)}
     else:
-        raise ValueError("action is list, create, duplicate, rename, fire or delete, not '%s'" % action)
+        raise ValueError("action is list, create, duplicate, copy_clips, rename, fire or delete, not '%s'" % action)
     return {"action": action, "scene": number, "scenes": _scenes(song)}
 
 

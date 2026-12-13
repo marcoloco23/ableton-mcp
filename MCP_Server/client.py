@@ -240,8 +240,10 @@ class Live:
                          overwrite=overwrite or None, skip_muted=None if skip_muted else False, clear=clear or None)
 
     def scenes(self, action: str = "list", scene: str | int | None = None, name: str | None = None,
-               response_format: str = "concise") -> dict:
-        return self.call("live_scenes", action=action, scene=scene, name=name, response_format=response_format)
+               response_format: str = "concise", to: str | int | None = None, tracks: list[str] | None = None,
+               exclude: list[str] | None = None, replace: bool = False) -> dict:
+        return self.call("live_scenes", action=action, scene=scene, name=name, response_format=response_format,
+                         to=to, tracks=tracks, replace=replace or None, **({"except": exclude} if exclude else {}))
 
     def tracks(self, action: str, track: str | None = None, name: str | None = None, kind: str = "midi",
                in_group: str | None = None, moves: list[dict] | None = None, dry_run: bool = False) -> dict:

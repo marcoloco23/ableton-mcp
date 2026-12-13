@@ -450,14 +450,19 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
                                           clear=clear)))
 
     @mcp.tool(annotations=_write("Session scenes", destructive=True, idempotent=False))
-    def live_scenes(ctx: Context, action: Literal["list", "create", "duplicate", "rename", "fire", "delete"] = "list",
+    def live_scenes(ctx: Context,
+                    action: Literal["list", "create", "duplicate", "copy_clips", "rename", "fire", "delete"] = "list",
                     scene: str | int | None = None, name: str | None = None,
-                    response_format: Format = "concise") -> str:
+                    response_format: Format = "concise", to: str | int | None = None,
+                    tracks: list[str] | None = None, exclude: list[str] | None = None,
+                    replace: bool = False) -> str:
         """The session view's scenes, by name or by number as Live shows it (1 is the top scene).
         list gives each scene's number, name and the tracks with a clip in it; with "detailed", each
         clip's name and length in bars and, for audio, its file and pitch_coarse. create adds a scene
         after `scene` (or at the end) named `name`; duplicate copies `scene` with all its clips right below it
-        (named `name` if given): the way to make an A/B variant of a loop; rename; fire launches it; delete. A session clip's
+        (named `name` if given): the way to make an A/B variant of a loop; copy_clips copies `scene`'s clips into
+        the existing scene `to`, slot by slot (`tracks` to choose, `exclude` to leave some out; a filled slot is kept
+        unless replace=True); rename; fire launches it; delete. A session clip's
         notes are live_notes_read / live_notes_write with scene=; copying a scene into the arrangement
         is live_clips("to_arrangement").
 
@@ -467,8 +472,13 @@ def register(mcp: Any, get_ableton_connection: Callable[[], Any]) -> None:
           live_scenes("create", name="Groove")
           live_scenes("fire", scene="Groove")
           live_scenes("duplicate", scene="LINE SW", name="STAB THROW")   -> a variant to change one thing in
+          live_scenes("copy_clips", scene="GROOVE A", to="GROOVE B", exclude=["VOX"])   -> B gets A's drums
         """
-        return out(call("live_scenes", action=action, scene=scene, name=name, response_format=response_format))
+        extra = {"to": to, "tracks": tracks, "replace": replace or None}
+        if exclude:
+            extra["except"] = exclude
+        return out(call("live_scenes", action=action, scene=scene, name=name, response_format=response_format,
+                        **{k: v for k, v in extra.items() if v is not None}))
 
     @mcp.tool(annotations=_write("Save the open set", destructive=False, idempotent=True))
     def live_save(ctx: Context) -> str:
