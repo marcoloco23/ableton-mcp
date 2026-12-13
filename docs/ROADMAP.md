@@ -413,6 +413,9 @@ These changes touch `__init__.py`, which cannot be hot-reloaded. Ship them toget
 - **Why:** "read decisions first / don't reopen settled picks". A full overview of a 40-track set costs a lot of tokens.
 - **How:** RS. Listener callbacks only append, and are re-attached on load and reload. Models: https://github.com/leolabs/ableton-js, https://github.com/ideoforms/AbletonOSC.
 - **Tests:** FL listener fakes.
+- **13.12.2026, the first half done without listeners:** `live_changes` and live_overview's `changed_since_last_read`
+  diff a stored snapshot (one `live_snapshot` read) against the previous read; `live_seats` maps the seats. No
+  timestamps or `since` tokens yet.
 
 **W3.6 Our own MIDI Tools: an M4L Generator/Transformation (L).**
 - **What:** a v8 `live.miditool.in/out` device reads patterns from a JSON file that `dj produce` writes (bass off the kick, off-16th chord, garage swing), seeded. Marc presses Apply in Clip View and browses the variations himself.

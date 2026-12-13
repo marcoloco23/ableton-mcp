@@ -16,3 +16,10 @@ def _fresh_browser_index():
     live._INDEX.clear()
     yield
     live._INDEX.clear()
+
+
+@pytest.fixture(autouse=True)
+def _snapshots_in_tmp(tmp_path, monkeypatch):
+    """live_overview and live_changes store the set's snapshot: in the test's tmp folder, never ~/.config."""
+    monkeypatch.setenv("ABLETON_MCP_SNAPSHOTS", str(tmp_path / "snapshots"))
+    return tmp_path / "snapshots"
